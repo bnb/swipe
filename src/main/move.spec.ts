@@ -196,6 +196,96 @@ describe('runBatch', () => {
 	});
 });
 
+describe('runBatch confinement', () => {
+	it('should refuse a crafted plan that reaches outside the folder', async () => {
+		// Arrange: a file next to the shoot, and a plan that names it through ...
+		await writeFile(join(base, 'elsewhere.JPG'), 'not yours');
+		await files({ 'DSC_1.JPG': 'mine' });
+		const moves = [
+			{
+				id: 'x',
+				newId: 'hot/x',
+				name: 'elsewhere',
+				decision: 'hot' as const,
+				files: [{ from: '../elsewhere.JPG', to: 'hot/elsewhere.JPG' }]
+			},
+			{
+				id: 'y',
+				newId: 'y',
+				name: 'DSC_1',
+				decision: 'hot' as const,
+				files: [{ from: 'DSC_1.JPG', to: '../stolen.JPG' }]
+			}
+		];
+
+		// Act
+		const outcome = await runBatch(await Journal.create(journals, { kind: 'move', root, moves }));
+
+		// Assert
+		expect(outcome.failed.map((entry) => entry.reason)).toEqual([
+			'../elsewhere.JPG is outside the folder',
+			'../stolen.JPG is outside the folder'
+		]);
+		expect(await readFile(join(base, 'elsewhere.JPG'), 'utf8')).toBe('not yours');
+		expect(await readdir(base)).not.toContain('stolen.JPG');
+	});
+
+	it('should refuse to move into a decision folder that is a link to elsewhere', async () => {
+		// Arrange
+		await mkdir(join(base, 'pictures'));
+		await symlink(join(base, 'pictures'), join(root, 'hot'));
+		await files({ 'DSC_1.JPG': 'mine' });
+
+		// Act
+		const outcome = await move({ dsc_1: 'hot' });
+
+		// Assert
+		expect(outcome.failed).toEqual([
+			{ name: 'DSC_1', reason: 'hot/DSC_1.JPG is outside the folder' }
+		]);
+		expect(await readdir(join(base, 'pictures'))).toEqual([]);
+		expect(await readFile(join(root, 'DSC_1.JPG'), 'utf8')).toBe('mine');
+	});
+
+	it('should not let recovery remove a file outside the folder', async () => {
+		// Arrange: a journal claiming a placed file that is really a twin outside.
+		await writeFile(join(base, 'twin.JPG'), 'same');
+		await files({ 'DSC_1.JPG': 'same' });
+		const journal = await Journal.create(journals, {
+			kind: 'move',
+			root,
+			moves: [
+				{
+					id: 'x',
+					newId: 'y',
+					name: 'x',
+					decision: 'hot',
+					files: [{ from: 'DSC_1.JPG', to: '../twin.JPG' }]
+				}
+			]
+		});
+		await journal.write({ move: 0, placed: 0, how: 'copy' });
+
+		// Act
+		await recover(journals);
+
+		// Assert
+		expect(await readFile(join(base, 'twin.JPG'), 'utf8')).toBe('same');
+		expect(await readFile(join(root, 'DSC_1.JPG'), 'utf8')).toBe('same');
+	});
+
+	it('should leave a batch whose folder is gone for a later start', async () => {
+		// Arrange
+		await Journal.create(journals, { kind: 'move', root: join(base, 'unplugged'), moves: [] });
+
+		// Act
+		const recovered = await recover(journals);
+
+		// Assert
+		expect(recovered).toEqual([]);
+	});
+});
+
 describe('undoBatch', () => {
 	it('should put every moved file back exactly', async () => {
 		// Arrange

@@ -1,0 +1,90 @@
+{
+	"$schema": "../scenario.schema.json",
+	"description": "Symlinks that lead out of the opened folder: a linked folder is never entered or moved into, a linked photo moves as a link, and nothing outside is touched.",
+	"fixture": {
+		"files": [
+			{
+				"name": "../outside/OUT_1.JPG",
+				"kind": "jpeg",
+				"width": 600,
+				"height": 400
+			},
+			{
+				"name": "../outside/OUT_2.NEF",
+				"kind": "raw",
+				"width": 600,
+				"height": 400
+			},
+			{
+				"name": "pictures",
+				"kind": "symlink",
+				"target": "../outside"
+			},
+			{
+				"name": "hot",
+				"kind": "symlink",
+				"target": "../outside"
+			},
+			{
+				"name": "IN_1.JPG",
+				"kind": "jpeg",
+				"width": 600,
+				"height": 400
+			},
+			{
+				"name": "IN_2.JPG",
+				"kind": "jpeg",
+				"width": 600,
+				"height": 400
+			},
+			{
+				"name": "linked.JPG",
+				"kind": "symlink",
+				"target": "../outside/OUT_1.JPG"
+			}
+		]
+	},
+	"steps": [
+		{
+			"open": true,
+			"expect": {
+				"total": 3,
+				"current": "in_1",
+				"notText": ["OUT_2"]
+			}
+		},
+		{
+			"key": "ArrowUp",
+			"label": "super IN_1"
+		},
+		{
+			"key": "ArrowRight",
+			"label": "hot IN_2"
+		},
+		{
+			"key": "ArrowUp",
+			"label": "super the linked photo",
+			"expect": {
+				"screen": "done",
+				"decided": 3
+			}
+		},
+		{
+			"move": true,
+			"expect": {
+				"text": ["Moved 2 photos", "hot/IN_2.JPG is outside the folder"],
+				"files": {
+					"super/IN_1.JPG": true,
+					"super/linked.JPG": true,
+					"IN_2.JPG": true,
+					"../outside/OUT_1.JPG": true,
+					"../outside/OUT_2.NEF": true,
+					"../outside/IN_2.JPG": false
+				}
+			}
+		},
+		{
+			"key": "Escape"
+		}
+	]
+}

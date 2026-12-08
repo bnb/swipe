@@ -1,4 +1,4 @@
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
 	app,
@@ -16,6 +16,7 @@ import { PreviewCache } from './cache.ts';
 import { createExifTool } from './exif.ts';
 import { emit, initLog } from './log.ts';
 import { Shoot } from './shoot.ts';
+import { servedPath } from './serve.ts';
 import { Store } from './store.ts';
 
 // Tests and the harness run with their own data directory so they never touch real culls.
@@ -69,11 +70,6 @@ const shoot = new Shoot({
 	onMoveProgress: (done, total) => window?.webContents.send('move-progress', done, total),
 	moveStepDelayMs: process.env.SWIPE_HARNESS ? Number(process.env.SWIPE_MOVE_STEP_DELAY_MS ?? 0) : 0
 });
-
-const isInside = (parent: string, child: string) => {
-	const path = relative(parent, child);
-	return path !== '' && !path.startsWith('..') && !isAbsolute(path);
-};
 
 ipcMain.handle('pick-folder', async () => {
 	const options = { properties: ['openDirectory' as const] };
@@ -210,17 +206,8 @@ app.on('open-file', (event, path) => {
 
 function start() {
 	protocol.handle(scheme, async (request) => {
-		const params = new URL(request.url).searchParams;
-		const preview = params.get('preview');
-		// RAW previews are looked up per request, so one the cache evicted is extracted again.
-		const { folder } = shoot;
-		const path =
-			(preview === null
-				? params.get('path')
-				: await folder?.preview(preview).catch(() => undefined)) ?? '';
-		// Only the open folder and the preview cache are served, never arbitrary files.
-		const allowed = (folder && isInside(folder.path, path)) || isInside(cache.dir, path);
-		if (!allowed) return new Response('Not found', { status: 404 });
+		const path = await servedPath(request.url, shoot.folder, cache.dir);
+		if (path === undefined) return new Response('Not found', { status: 404 });
 		const file = await net.fetch(pathToFileURL(path).toString());
 		// The page loads from file:// in production and http://localhost in dev; both may read these.
 		const headers = new Headers(file.headers);

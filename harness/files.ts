@@ -2,7 +2,7 @@
 // conditions moves have to survive (a second volume, a read-only folder, a corrupt store).
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmod, mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
 import { listFiles } from '../src/main/folder.ts';
@@ -41,8 +41,9 @@ export async function intactProblems(
 }
 
 /**
- * Puts a decision folder on another volume: a small disk image, mounted, with `folder` in the
- * shoot linked to a directory on it. Returns a function that unmounts and removes it.
+ * Puts a decision folder on another volume: a small disk image mounted right at `folder` in
+ * the shoot, so it's inside the folder but on another device. Returns a function that unmounts
+ * and removes it.
  */
 export async function onOtherVolume(
 	base: string,
@@ -50,7 +51,7 @@ export async function onOtherVolume(
 	folder: string
 ): Promise<() => Promise<void>> {
 	const image = join(base, 'other-volume.dmg');
-	const mount = join(base, 'other-volume');
+	const mount = join(photos, folder);
 	await run('hdiutil', [
 		'create',
 		'-size',
@@ -73,8 +74,6 @@ export async function onOtherVolume(
 		mount,
 		image
 	]);
-	await mkdir(join(mount, folder));
-	await symlink(join(mount, folder), join(photos, folder));
 	return async () => {
 		await run('hdiutil', ['detach', mount, '-force']).catch(() => undefined);
 		await rm(image, { force: true });

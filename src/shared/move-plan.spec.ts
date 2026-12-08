@@ -86,6 +86,23 @@ describe('planMoves', () => {
 		]);
 	});
 
+	it('should refuse an item whose paths climb out of the folder', () => {
+		// Arrange
+		const crafted: Item = { id: 'x', name: 'x', jpeg: '../x.JPG', raw: '/etc/x.NEF' };
+
+		// Act
+		const plan = planMoves(
+			[crafted, pair('A')],
+			decisions({ x: 'hot', a: 'hot' }),
+			defaultMoveFolders,
+			sizes
+		);
+
+		// Assert
+		expect(plan.moves.map((move) => move.id)).toEqual(['a']);
+		expect(plan.skipped).toEqual([{ name: 'x', reason: 'x is outside the folder' }]);
+	});
+
 	it('should use the folder names from settings', () => {
 		// Act
 		const plan = planMoves(

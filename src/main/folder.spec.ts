@@ -113,6 +113,27 @@ describe('listFiles', () => {
 		expect(files.toSorted()).toEqual(['DCIM/100MSDCF/DSC_0001.JPG', 'linked.JPG']);
 	});
 
+	it('should not enter a symlinked folder that leads outside the opened one', async () => {
+		// Arrange: Pictures is linked into the card, and a folder inside the card is linked too.
+		const outside = join(dir, 'pictures');
+		const card = join(dir, 'linked-card');
+		await writeFixture(outside, { files: [{ name: 'PRIVATE.JPG', kind: 'text' }] });
+		await writeFixture(card, {
+			files: [
+				{ name: 'DSC_1.JPG', kind: 'text' },
+				{ name: 'inner/DSC_2.JPG', kind: 'text' },
+				{ name: 'pictures', kind: 'symlink', target: outside },
+				{ name: 'shortcut', kind: 'symlink', target: 'inner' }
+			]
+		});
+
+		// Act
+		const files = await listFiles(card);
+
+		// Assert
+		expect(files.toSorted()).toEqual(['DSC_1.JPG', 'inner/DSC_2.JPG']);
+	});
+
 	it('should skip a subfolder it may not read', async () => {
 		// Arrange
 		const card = join(dir, 'locked-card');
@@ -130,6 +151,17 @@ describe('listFiles', () => {
 
 		// Assert
 		expect(files).toEqual(['A.JPG']);
+	});
+});
+
+describe('Folder.serves', () => {
+	it('should serve exactly the photo files it listed', () => {
+		// Assert
+		expect(folder.serves(join(photos, 'DSC_0001.JPG'))).toBe(true);
+		expect(folder.serves(join(photos, 'dsc_0001.nef'))).toBe(true);
+		expect(folder.serves(join(photos, 'notes.txt'))).toBe(false);
+		expect(folder.serves(join(photos, '..', 'outside.JPG'))).toBe(false);
+		expect(folder.serves('/etc/hosts')).toBe(false);
 	});
 });
 

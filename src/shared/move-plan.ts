@@ -45,6 +45,12 @@ export interface FileInfo {
 	mtimeMs: number;
 }
 
+/** A plain `/`-separated path inside the folder: not absolute, no `..`, no empty parts. */
+const safeRelative = (path: string) =>
+	!path.startsWith('/') &&
+	!/^[a-z]:/i.test(path) &&
+	path.split(/[/\\]/).every((part) => part !== '' && part !== '..' && part !== '.');
+
 const dirOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
 const baseOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
@@ -95,6 +101,11 @@ export function planMoves(
 			if (from !== item.jpeg && from !== item.raw) file.optional = true;
 			return file;
 		});
+		// Listed paths never climb out of the folder; a plan that does is refused, not trusted.
+		if (paths.some((path) => !safeRelative(path))) {
+			plan.skipped.push({ name: item.name, reason: `${item.name} is outside the folder` });
+			continue;
+		}
 		const targets = files.map((file) => file.to.toLowerCase());
 		if (targets.some((to) => taken.has(to))) {
 			plan.skipped.push({

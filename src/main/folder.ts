@@ -5,6 +5,7 @@ import type { ExifTool, Tags } from 'exiftool-vendored';
 import { pairFiles } from '../shared/pairing.ts';
 import type { ImageSource, Item, ItemMeta, Prepared } from '../shared/types.ts';
 import { PreviewCache } from './cache.ts';
+import { isWithin } from './confine.ts';
 import { displaySize, largestPreviewTag, toMeta } from './exif.ts';
 
 export interface FolderDeps {
@@ -25,12 +26,16 @@ export const packageExtensions =
 
 /**
  * Every file under `root`, as `/`-separated paths relative to it. Subfolders (a card's
- * DCIM/100MSDCF) are included and symlinks followed; a folder reached twice, through a link
- * loop or two links to one place, is read once. Only the root failing to read is an error.
+ * DCIM/100MSDCF) are included; a folder reached twice, through a link loop or two links to one
+ * place, is read once. Symlinked files are followed wherever they point, since moving one moves
+ * only the link. A symlinked folder is entered only if it resolves inside `root`: anything
+ * listed may be moved, and files elsewhere are never the open folder's to move. Only the root
+ * failing to read is an error.
  */
 export async function listFiles(root: string): Promise<string[]> {
 	const files: string[] = [];
 	const seen = new Set<string>();
+	const rootReal = await realpath(root);
 	const visit = async (relative: string): Promise<void> => {
 		const absolute = join(root, relative);
 		const real = await realpath(absolute);
@@ -47,7 +52,11 @@ export async function listFiles(root: string): Promise<string[]> {
 				? await stat(join(absolute, entry.name)).catch(() => undefined)
 				: entry;
 			if (target?.isFile()) files.push(child);
-			else if (target?.isDirectory() && !packageExtensions.test(entry.name)) await visit(child);
+			else if (target?.isDirectory() && !packageExtensions.test(entry.name)) {
+				const outside =
+					entry.isSymbolicLink() && !isWithin(rootReal, await realpath(join(absolute, entry.name)));
+				if (!outside) await visit(child);
+			}
 		}
 	};
 	await visit('');
@@ -64,6 +73,7 @@ const reason = (error: unknown) => (error instanceof Error ? error.message : Str
 /** One open folder: gets items ready to show, once each, however many times they're asked for. */
 export class Folder {
 	#byId: Map<string, Item>;
+	#served = new Set<string>();
 	readonly #prepared = new Map<string, Promise<Prepared>>();
 	/** Each RAW preview's cache lookup, which extracts it again if the cache evicted it since. */
 	readonly #previews = new Map<string, () => Promise<string>>();
@@ -77,6 +87,15 @@ export class Folder {
 		this.items = items;
 		this.deps = deps;
 		this.#byId = new Map(items.map((item) => [item.id, item]));
+		this.#served = this.#listed(items);
+	}
+
+	#listed(items: Item[]): Set<string> {
+		return new Set(
+			items.flatMap((item) =>
+				[item.jpeg, item.raw].flatMap((file) => (file ? [join(this.path, file)] : []))
+			)
+		);
 	}
 
 	/**
@@ -96,6 +115,7 @@ export class Folder {
 		}
 		this.items = items;
 		this.#byId = next;
+		this.#served = this.#listed(items);
 		return stale;
 	}
 
@@ -110,6 +130,11 @@ export class Folder {
 
 	async meta(id: string): Promise<ItemMeta> {
 		return (await this.prepare(id)).meta;
+	}
+
+	/** Whether `path` is one of the listed photos' files, the only ones this folder serves. */
+	serves(path: string): boolean {
+		return this.#served.has(path);
 	}
 
 	/** Path of an item's cached RAW preview, or undefined when it has none. */

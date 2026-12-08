@@ -12,6 +12,7 @@ import {
 	readdir,
 	readFile,
 	readlink,
+	realpath,
 	rmdir,
 	stat,
 	symlink,
@@ -21,6 +22,7 @@ import {
 import { dirname, join, resolve } from 'node:path';
 import writeFileAtomic from 'write-file-atomic';
 import type { PlannedMove } from '../shared/move-plan.ts';
+import { confined } from './confine.ts';
 
 export interface MoveBatch {
 	id: string;
@@ -168,6 +170,7 @@ export async function runBatch(journal: Journal, options: RunOptions = {}): Prom
 		options.stepDelayMs ? new Promise((done) => setTimeout(done, options.stepDelayMs)) : undefined;
 	const outcome: MoveOutcome = { batch: id, moved: [], collisions: [], changed: [], failed: [] };
 	const at = (path: string) => join(root, path);
+	const rootReal = await realpath(root);
 
 	for (const [index, move] of moves.entries()) {
 		const skip = async (kind: 'collision' | 'changed' | 'failed', reason: string) => {
@@ -180,6 +183,11 @@ export async function runBatch(journal: Journal, options: RunOptions = {}): Prom
 						: outcome.failed;
 			list.push({ name: move.name, reason });
 		};
+		const escapes = await outsideFile(rootReal, root, move);
+		if (escapes) {
+			await skip('failed', `${escapes} is outside the folder`);
+			continue;
+		}
 		const changed = await changedFile(root, move);
 		if (changed) {
 			await skip('changed', changed);
@@ -225,6 +233,23 @@ export async function runBatch(journal: Journal, options: RunOptions = {}): Prom
 	}
 	await journal.write({ finished: true });
 	return outcome;
+}
+
+/**
+ * A file of the move, source or target, whose folder resolves outside the root once symlinks
+ * are followed. Only files inside the folder that was opened may be moved, and only within it.
+ */
+async function outsideFile(
+	rootReal: string,
+	root: string,
+	move: PlannedMove
+): Promise<string | undefined> {
+	for (const file of move.files) {
+		for (const path of [file.from, file.to]) {
+			if (!(await confined(rootReal, join(root, path)))) return path;
+		}
+	}
+	return undefined;
 }
 
 /** Why a photo can't move, if one of its files changed or went since the plan was made. */
@@ -286,6 +311,9 @@ export async function recover(
 		if (events.some((event) => 'finished' in event)) continue;
 		const { root, moves } = journal.batch;
 		const at = (path: string) => join(root, path);
+		const rootReal = await realpath(root).catch(() => undefined);
+		// A folder that's gone can't be settled now; the batch waits for the next start.
+		if (rootReal === undefined) continue;
 		const forward: PlannedMove[] = [];
 		const back: PlannedMove[] = [];
 		for (const [index, move] of moves.entries()) {
@@ -295,7 +323,8 @@ export async function recover(
 			if (!committed && !mine.some((event) => 'placed' in event)) continue;
 			for (const file of move.files) {
 				const [from, to] = committed ? [at(file.from), at(file.to)] : [at(file.to), at(file.from)];
-				if (await sameFile(from, to)) await unlink(from);
+				const inside = (await confined(rootReal, from)) && (await confined(rootReal, to));
+				if (inside && (await sameFile(from, to))) await unlink(from);
 			}
 			await journal.write(
 				committed
