@@ -1,0 +1,7 @@
+allowBuilds:
+  electron: true
+  electron-winstaller: true
+  # esbuild ships its binary as an optional dependency; its install script only re-checks it.
+  esbuild: false
+
+nodeLinker: hoisted

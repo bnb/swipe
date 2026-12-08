@@ -1,0 +1,94 @@
+{
+	"$schema": "../scenario.schema.json",
+	"description": "A corrupt JPEG, an unreadable one and RAWs without previews: each says so, and can still be decided.",
+	"fixture": {
+		"files": [
+			{
+				"name": "A_BROKEN.JPG",
+				"kind": "corrupt"
+			},
+			{
+				"name": "B_LOCKED.JPG",
+				"kind": "unreadable"
+			},
+			{
+				"name": "C_NOPREVIEW.NEF",
+				"kind": "raw",
+				"preview": false
+			},
+			{
+				"name": "D_PAIR.JPG",
+				"kind": "jpeg"
+			},
+			{
+				"name": "D_PAIR.NEF",
+				"kind": "raw",
+				"preview": false
+			},
+			{
+				"name": "E_FINE.JPG",
+				"kind": "jpeg"
+			}
+		]
+	},
+	"steps": [
+		{
+			"open": true,
+			"expect": {
+				"current": "a_broken",
+				"displayState": "error",
+				"text": ["Can't show A_BROKEN.JPG"]
+			}
+		},
+		{
+			"key": "ArrowLeft",
+			"expect": {
+				"current": "b_locked",
+				"displayState": "error",
+				"text": ["Can't show B_LOCKED.JPG"]
+			}
+		},
+		{
+			"key": "ArrowLeft",
+			"expect": {
+				"current": "c_nopreview",
+				"displayState": "missing",
+				"text": ["No preview in C_NOPREVIEW.NEF"]
+			}
+		},
+		{
+			"key": "ArrowLeft",
+			"expect": {
+				"current": "d_pair",
+				"displayState": "ready"
+			}
+		},
+		{
+			"hold": "Space",
+			"expect": {
+				"variant": "raw",
+				"displayState": "missing",
+				"text": ["No preview in D_PAIR.NEF"]
+			}
+		},
+		{
+			"release": "Space",
+			"expect": {
+				"variant": "jpeg",
+				"displayState": "ready"
+			}
+		},
+		{
+			"key": "ArrowRight",
+			"expect": {
+				"current": "e_fine",
+				"decisions": {
+					"a_broken": "not",
+					"b_locked": "not",
+					"c_nopreview": "not",
+					"d_pair": "hot"
+				}
+			}
+		}
+	]
+}

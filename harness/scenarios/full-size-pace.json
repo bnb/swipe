@@ -1,0 +1,63 @@
+{
+	"$schema": "../scenario.schema.json",
+	"description": "24-megapixel JPEG and RAW pairs at a human pace: every isolated key press paints the next photo within a frame.",
+	"fixture": {
+		"bulk": {
+			"count": 40,
+			"pattern": "DSC_{n}.JPG",
+			"width": 6000,
+			"height": 4000,
+			"raw": "NEF"
+		}
+	},
+	"steps": [
+		{
+			"open": true,
+			"expect": {
+				"total": 40,
+				"displayState": "ready",
+				"openWithinMs": 3000
+			}
+		},
+		{
+			"wait": 3000,
+			"label": "let the window fill"
+		},
+		{
+			"key": "ArrowRight",
+			"times": 15,
+			"delayMs": 250,
+			"label": "steady hot",
+			"expect": {
+				"cursor": 15
+			}
+		},
+		{
+			"hold": "Space",
+			"expect": {
+				"variant": "raw",
+				"displayState": "ready"
+			}
+		},
+		{
+			"release": "Space"
+		},
+		{
+			"key": "ArrowLeft",
+			"times": 10,
+			"delayMs": 250,
+			"label": "steady not",
+			"expect": {
+				"cursor": 25
+			}
+		},
+		{
+			"key": "z",
+			"times": 3,
+			"delayMs": 250,
+			"expect": {
+				"cursor": 22
+			}
+		}
+	]
+}

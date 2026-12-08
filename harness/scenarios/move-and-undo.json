@@ -1,0 +1,166 @@
+{
+	"$schema": "../scenario.schema.json",
+	"description": "Moving decided photos into super, hot and not with their RAWs and sidecars, decisions following them across a restart, then undoing the move.",
+	"fixture": {
+		"files": [
+			{
+				"name": "DSC_0001.JPG",
+				"kind": "jpeg",
+				"width": 600,
+				"height": 400
+			},
+			{
+				"name": "DSC_0001.NEF",
+				"kind": "raw",
+				"width": 600,
+				"height": 400
+			},
+			{
+				"name": "DSC_0001.THM",
+				"kind": "text"
+			},
+			{
+				"name": "DSC_0002.JPG",
+				"kind": "jpeg",
+				"width": 600,
+				"height": 400
+			},
+			{
+				"name": "DSC_0002.NEF",
+				"kind": "raw",
+				"width": 600,
+				"height": 400
+			},
+			{
+				"name": "DSC_0003.JPG",
+				"kind": "jpeg",
+				"width": 600,
+				"height": 400
+			},
+			{
+				"name": "DSC_0003.NEF",
+				"kind": "raw",
+				"width": 600,
+				"height": 400
+			},
+			{
+				"name": "DSC_0004.JPG",
+				"kind": "jpeg",
+				"width": 600,
+				"height": 400
+			}
+		]
+	},
+	"steps": [
+		{
+			"open": true,
+			"expect": {
+				"total": 4
+			}
+		},
+		{
+			"key": "ArrowUp"
+		},
+		{
+			"key": "ArrowRight"
+		},
+		{
+			"key": "ArrowLeft",
+			"expect": {
+				"decided": 3
+			}
+		},
+		{
+			"move": true,
+			"expect": {
+				"text": ["Moved 3 photos"],
+				"files": {
+					"super/DSC_0001.JPG": true,
+					"super/DSC_0001.NEF": true,
+					"super/DSC_0001.THM": true,
+					"super/DSC_0001.xmp": true,
+					"hot/DSC_0002.JPG": true,
+					"hot/DSC_0002.NEF": true,
+					"not/DSC_0003.JPG": true,
+					"not/DSC_0003.NEF": true,
+					"DSC_0001.JPG": false,
+					"DSC_0004.JPG": true
+				},
+				"decisions": {
+					"super/dsc_0001": "super",
+					"hot/dsc_0002": "hot",
+					"not/dsc_0003": "not",
+					"dsc_0001": null
+				},
+				"decided": 3,
+				"total": 4
+			}
+		},
+		{
+			"key": "Escape",
+			"label": "close the result",
+			"expect": {
+				"current": "dsc_0004"
+			}
+		},
+		{
+			"relaunch": "folder",
+			"label": "reopen after a restart",
+			"expect": {
+				"decided": 3,
+				"total": 4,
+				"decisions": {
+					"super/dsc_0001": "super",
+					"hot/dsc_0002": "hot",
+					"not/dsc_0003": "not"
+				},
+				"current": "dsc_0004"
+			}
+		},
+		{
+			"key": "Meta+Shift+m",
+			"label": "plan with nothing to move"
+		},
+		{
+			"wait": 400,
+			"label": "the plan shows",
+			"expect": {
+				"text": ["3 already in place", "Move 0 photos", "Undo last move"]
+			}
+		},
+		{
+			"undoMove": true,
+			"expect": {
+				"text": ["Put back 3 photos"],
+				"files": {
+					"DSC_0001.JPG": true,
+					"DSC_0001.NEF": true,
+					"DSC_0001.THM": true,
+					"super/DSC_0001.JPG": false,
+					"hot/DSC_0002.NEF": false,
+					"not/DSC_0003.JPG": false
+				},
+				"decisions": {
+					"dsc_0001": "super",
+					"dsc_0002": "hot",
+					"dsc_0003": "not",
+					"super/dsc_0001": null
+				},
+				"decided": 3
+			}
+		},
+		{
+			"key": "Escape"
+		},
+		{
+			"key": "s",
+			"label": "stats after the round trip",
+			"expect": {
+				"text": ["Kept", "67%"]
+			}
+		},
+		{
+			"key": "Escape"
+		}
+	]
+}

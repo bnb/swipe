@@ -1,0 +1,33 @@
+{
+	"$schema": "../scenario.schema.json",
+	"description": "A fast, clean run of over a hundred photos unlocks the count, pace and decisive achievements.",
+	"fixture": {
+		"bulk": {
+			"count": 110,
+			"pattern": "A_{n}.JPG"
+		}
+	},
+	"steps": [
+		{
+			"open": true
+		},
+		{
+			"key": "ArrowRight",
+			"times": 105,
+			"delayMs": 5,
+			"expect": {
+				"decided": 105,
+				"unlocked": ["first-cull", "hundred", "quick-hands", "decisive"]
+			}
+		},
+		{
+			"key": "s",
+			"expect": {
+				"text": ["Hundred", "Quick hands", "Decisive"]
+			}
+		},
+		{
+			"key": "Escape"
+		}
+	]
+}

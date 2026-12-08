@@ -1,0 +1,118 @@
+import { own } from './session.ts';
+import type { Decision, Decisions, Item, MoveFolders } from './types.ts';
+import { sidecarName } from './xmp.ts';
+
+export const defaultMoveFolders: MoveFolders = { super: 'super', hot: 'hot', not: 'not' };
+
+/** A decision folder is one plain folder name inside the shoot: no paths, nothing hidden. */
+export function validFolderName(name: string): boolean {
+	return name.length > 0 && name.length <= 100 && !/[/\\:]/.test(name) && !name.startsWith('.');
+}
+
+export interface PlannedFile {
+	/** Paths relative to the open folder, `/`-separated. */
+	from: string;
+	to: string;
+	/** Size and mtime when planned; the move refuses the photo if either changed. Unset for a sidecar the move writes itself. */
+	bytes?: number;
+	mtimeMs?: number;
+	/** A sidecar: moved if it's there. A JPEG or RAW that's missing stops the photo moving. */
+	optional?: boolean;
+}
+
+export interface PlannedMove {
+	id: string;
+	/** The item's id once moved. */
+	newId: string;
+	name: string;
+	decision: Decision;
+	files: PlannedFile[];
+}
+
+export interface MovePlan {
+	moves: PlannedMove[];
+	/** Photos that can't move, like two with the same name headed for one folder. */
+	skipped: { name: string; reason: string }[];
+	/** Per decision: photos moving and their total size. */
+	summary: Record<Decision, { photos: number; bytes: number }>;
+	/** Decided photos already in their folder. */
+	inPlace: number;
+	undecided: number;
+}
+
+export interface FileInfo {
+	bytes: number;
+	mtimeMs: number;
+}
+
+const dirOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
+const baseOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
+
+/**
+ * What moving decided photos into their decision's folder would do. Each photo moves whole:
+ * JPEG, RAW and sidecars, including the .xmp the move writes first. Undecided photos and ones
+ * already in place stay. Two photos that would land on the same name (folders on macOS ignore
+ * case) can't both move, so the later one is skipped. Files already sitting at a target are
+ * found when the move runs, which never overwrites.
+ */
+export function planMoves(
+	items: Item[],
+	decisions: Decisions,
+	folders: MoveFolders,
+	info: (path: string) => FileInfo | undefined
+): MovePlan {
+	const plan: MovePlan = {
+		moves: [],
+		skipped: [],
+		summary: {
+			super: { photos: 0, bytes: 0 },
+			hot: { photos: 0, bytes: 0 },
+			not: { photos: 0, bytes: 0 }
+		},
+		inPlace: 0,
+		undecided: 0
+	};
+	const taken = new Set<string>();
+	for (const item of items) {
+		const decision = own(decisions, item.id)?.decision;
+		if (!decision) {
+			plan.undecided++;
+			continue;
+		}
+		const primary = item.jpeg ?? item.raw ?? item.name;
+		const target = folders[decision];
+		if (dirOf(primary) === target) {
+			plan.inPlace++;
+			continue;
+		}
+		const paths = [
+			...new Set([item.jpeg, item.raw, ...(item.sidecars ?? []), sidecarName(item)])
+		].filter((path): path is string => path !== undefined);
+		const files = paths.map((from): PlannedFile => {
+			const file: PlannedFile = { from, to: `${target}/${baseOf(from)}` };
+			const known = info(from);
+			if (known) Object.assign(file, { bytes: known.bytes, mtimeMs: known.mtimeMs });
+			if (from !== item.jpeg && from !== item.raw) file.optional = true;
+			return file;
+		});
+		const targets = files.map((file) => file.to.toLowerCase());
+		if (targets.some((to) => taken.has(to))) {
+			plan.skipped.push({
+				name: item.name,
+				reason: `Another photo named ${item.name} is going to ${target}`
+			});
+			continue;
+		}
+		for (const to of targets) taken.add(to);
+		plan.moves.push({
+			id: item.id,
+			newId: `${target}/${item.name}`.toLowerCase(),
+			name: item.name,
+			decision,
+			files
+		});
+		plan.summary[decision].photos++;
+		plan.summary[decision].bytes += files.reduce((sum, file) => sum + (file.bytes ?? 0), 0);
+	}
+	return plan;
+}

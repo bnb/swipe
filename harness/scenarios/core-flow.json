@@ -1,0 +1,204 @@
+{
+	"$schema": "../scenario.schema.json",
+	"description": "The everyday loop: decide with arrows, peek at the RAW, read the info, undo, export ratings and look at stats.",
+	"fixture": {
+		"files": [
+			{
+				"name": "DSC_0001.JPG",
+				"kind": "jpeg",
+				"exif": {
+					"make": "NIKON CORPORATION",
+					"model": "NIKON Z 6",
+					"lens": "NIKKOR Z 50mm f/1.8 S",
+					"focalLength": 50,
+					"aperture": 1.8,
+					"shutter": "1/250",
+					"iso": 400,
+					"capturedAt": "2026:11:01 10:00:00"
+				}
+			},
+			{
+				"name": "DSC_0001.NEF",
+				"kind": "raw"
+			},
+			{
+				"name": "DSC_0002.JPG",
+				"kind": "jpeg",
+				"exif": {
+					"make": "NIKON CORPORATION",
+					"model": "NIKON Z 6",
+					"lens": "NIKKOR Z 50mm f/1.8 S",
+					"focalLength": 50,
+					"aperture": 1.8,
+					"shutter": "1/250",
+					"iso": 1600,
+					"capturedAt": "2026:11:01 10:00:00"
+				}
+			},
+			{
+				"name": "DSC_0002.NEF",
+				"kind": "raw"
+			},
+			{
+				"name": "DSC_0003.JPG",
+				"kind": "jpeg",
+				"exif": {
+					"make": "NIKON CORPORATION",
+					"model": "NIKON Z 6",
+					"lens": "NIKKOR Z 50mm f/1.8 S",
+					"focalLength": 50,
+					"aperture": 4,
+					"shutter": "1/250",
+					"iso": 400,
+					"capturedAt": "2026:11:01 10:00:00"
+				}
+			},
+			{
+				"name": "DSC_0004.DNG",
+				"kind": "raw",
+				"exif": {
+					"make": "Ricoh",
+					"model": "GR III"
+				}
+			},
+			{
+				"name": "DSC_0005.JPG",
+				"kind": "jpeg"
+			}
+		]
+	},
+	"steps": [
+		{
+			"open": true,
+			"expect": {
+				"screen": "viewer",
+				"current": "dsc_0001",
+				"variant": "jpeg",
+				"displayState": "ready",
+				"hint": true,
+				"total": 5
+			}
+		},
+		{
+			"hold": "Space",
+			"expect": {
+				"raw": true,
+				"variant": "raw",
+				"displayState": "ready"
+			}
+		},
+		{
+			"release": "Space",
+			"expect": {
+				"raw": false,
+				"variant": "jpeg"
+			}
+		},
+		{
+			"key": "i",
+			"expect": {
+				"info": true,
+				"text": [
+					"DSC_0001.JPG + DSC_0001.NEF",
+					"NIKON Z 6",
+					"NIKKOR Z 50mm f/1.8 S",
+					"ISO 400",
+					"Undecided"
+				]
+			}
+		},
+		{
+			"key": "i",
+			"expect": {
+				"info": false,
+				"notText": ["NIKKOR"]
+			}
+		},
+		{
+			"key": "ArrowRight",
+			"expect": {
+				"decisions": {
+					"dsc_0001": "hot"
+				},
+				"current": "dsc_0002",
+				"hint": false,
+				"unlocked": ["first-cull"]
+			}
+		},
+		{
+			"key": "ArrowLeft",
+			"expect": {
+				"decisions": {
+					"dsc_0002": "not"
+				},
+				"current": "dsc_0003"
+			}
+		},
+		{
+			"key": "ArrowUp",
+			"expect": {
+				"decisions": {
+					"dsc_0003": "super"
+				},
+				"current": "dsc_0004",
+				"unlocked": ["first-super"]
+			}
+		},
+		{
+			"key": "z",
+			"expect": {
+				"decisions": {
+					"dsc_0003": null
+				},
+				"current": "dsc_0003",
+				"cursor": 2
+			}
+		},
+		{
+			"key": "ArrowUp",
+			"expect": {
+				"decisions": {
+					"dsc_0003": "super"
+				},
+				"current": "dsc_0004",
+				"variant": "raw",
+				"displayState": "ready"
+			}
+		},
+		{
+			"key": "ArrowRight",
+			"expect": {
+				"decisions": {
+					"dsc_0004": "hot"
+				},
+				"current": "dsc_0005"
+			}
+		},
+		{
+			"export": true,
+			"expect": {
+				"sidecars": {
+					"DSC_0001.xmp": 4,
+					"DSC_0002.xmp": -1,
+					"DSC_0003.xmp": 5,
+					"DSC_0004.xmp": 4
+				},
+				"text": ["Wrote 4 sidecars"]
+			}
+		},
+		{
+			"key": "s",
+			"expect": {
+				"stats": true,
+				"text": ["Stats", "NIKON Z 6", "GR III", "Deleting the not pile would free"]
+			}
+		},
+		{
+			"key": "Escape",
+			"expect": {
+				"stats": false,
+				"current": "dsc_0005"
+			}
+		}
+	]
+}

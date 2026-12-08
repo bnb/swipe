@@ -1,0 +1,76 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "https://github.com/bnb/swipe/achievements/schema.json",
+	"title": "Achievements",
+	"description": "Every achievement, in the order the stats screen lists them. Adding one is adding an entry.",
+	"type": "object",
+	"required": ["achievements"],
+	"additionalProperties": false,
+	"properties": {
+		"$schema": {
+			"type": "string"
+		},
+		"achievements": {
+			"type": "array",
+			"items": {
+				"description": "One achievement.",
+				"type": "object",
+				"required": ["id", "title", "description", "when"],
+				"additionalProperties": false,
+				"properties": {
+					"id": {
+						"type": "string",
+						"pattern": "^[a-z0-9-]+$"
+					},
+					"title": {
+						"type": "string",
+						"minLength": 1,
+						"maxLength": 40
+					},
+					"description": {
+						"type": "string",
+						"minLength": 1,
+						"maxLength": 80
+					},
+					"when": {
+						"description": "Conditions that must all hold at once.",
+						"type": "array",
+						"minItems": 1,
+						"items": {
+							"type": "object",
+							"required": ["metric"],
+							"additionalProperties": false,
+							"anyOf": [
+								{
+									"required": ["atLeast"]
+								},
+								{
+									"required": ["atMost"]
+								}
+							],
+							"properties": {
+								"metric": {
+									"enum": [
+										"totalCulls",
+										"totalSupers",
+										"foldersFinished",
+										"sessionCulls",
+										"sessionUndos",
+										"sessionUndoRate",
+										"sessionPace"
+									]
+								},
+								"atLeast": {
+									"type": "number"
+								},
+								"atMost": {
+									"type": "number"
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}

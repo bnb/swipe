@@ -1,0 +1,49 @@
+{
+	"$schema": "../scenario.schema.json",
+	"description": "The app is killed in the middle of a move; on the next start every photo is whole in exactly one place and decisions follow them.",
+	"moveStepDelayMs": 60,
+	"fixture": {
+		"bulk": {
+			"count": 16,
+			"pattern": "K_{n}.JPG",
+			"raw": "NEF"
+		}
+	},
+	"steps": [
+		{
+			"open": true,
+			"expect": {
+				"total": 16
+			}
+		},
+		{
+			"key": "ArrowRight",
+			"times": 16,
+			"delayMs": 30,
+			"expect": {
+				"decided": 16
+			}
+		},
+		{
+			"killDuringMove": 21,
+			"expect": {
+				"text": ["A move was cut off"]
+			}
+		},
+		{
+			"open": true,
+			"label": "reopen after the crash",
+			"expect": {
+				"decided": 16,
+				"total": 16
+			}
+		},
+		{
+			"key": "Meta+Shift+m",
+			"label": "move what is left"
+		},
+		{
+			"key": "Escape"
+		}
+	]
+}

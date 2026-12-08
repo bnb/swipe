@@ -1,0 +1,149 @@
+import { describe, expect, it } from 'vitest';
+import { defaultMoveFolders, planMoves, validFolderName, type FileInfo } from './move-plan.ts';
+import type { Decision, DecisionRecord, Item } from './types.ts';
+
+describe('planMoves', () => {
+	it('should move each decided photo whole into its decision folder', () => {
+		// Arrange
+		const items = [pair('DSC_0001', ['DSC_0001.THM'])];
+
+		// Act
+		const plan = planMoves(items, decisions({ dsc_0001: 'super' }), defaultMoveFolders, sizes);
+
+		// Assert
+		expect(plan.moves).toEqual([
+			{
+				id: 'dsc_0001',
+				newId: 'super/dsc_0001',
+				name: 'DSC_0001',
+				decision: 'super',
+				files: [
+					{ from: 'DSC_0001.JPG', to: 'super/DSC_0001.JPG', bytes: 12, mtimeMs: 1 },
+					{ from: 'DSC_0001.NEF', to: 'super/DSC_0001.NEF', bytes: 12, mtimeMs: 1 },
+					{ from: 'DSC_0001.THM', to: 'super/DSC_0001.THM', bytes: 12, mtimeMs: 1, optional: true },
+					{ from: 'DSC_0001.xmp', to: 'super/DSC_0001.xmp', optional: true }
+				]
+			}
+		]);
+	});
+
+	it('should leave undecided photos and ones already in place', () => {
+		// Arrange
+		const items = [pair('A'), pair('super/B'), pair('C')];
+
+		// Act
+		const plan = planMoves(items, decisions({ 'super/b': 'super' }), defaultMoveFolders, sizes);
+
+		// Assert
+		expect(plan.moves).toEqual([]);
+		expect(plan.inPlace).toBe(1);
+		expect(plan.undecided).toBe(2);
+	});
+
+	it('should move a photo from one decision folder to another when its decision changed', () => {
+		// Act
+		const plan = planMoves(
+			[pair('hot/A')],
+			decisions({ 'hot/a': 'not' }),
+			defaultMoveFolders,
+			sizes
+		);
+
+		// Assert
+		expect(plan.moves[0].files[0]).toMatchObject({ from: 'hot/A.JPG', to: 'not/A.JPG' });
+		expect(plan.moves[0].newId).toBe('not/a');
+	});
+
+	it('should flatten card subfolders into the decision folder', () => {
+		// Act
+		const plan = planMoves(
+			[pair('DCIM/100MSDCF/DSC_1')],
+			decisions({ 'dcim/100msdcf/dsc_1': 'hot' }),
+			defaultMoveFolders,
+			sizes
+		);
+
+		// Assert
+		expect(plan.moves[0].files[0].to).toBe('hot/DSC_1.JPG');
+	});
+
+	it('should skip a second photo headed for the same name, ignoring case', () => {
+		// Arrange
+		const items = [pair('card1/DSC_1'), pair('card2/dsc_1')];
+
+		// Act
+		const plan = planMoves(
+			items,
+			decisions({ 'card1/dsc_1': 'hot', 'card2/dsc_1': 'hot' }),
+			defaultMoveFolders,
+			sizes
+		);
+
+		// Assert
+		expect(plan.moves.map((move) => move.id)).toEqual(['card1/dsc_1']);
+		expect(plan.skipped).toEqual([
+			{ name: 'dsc_1', reason: 'Another photo named dsc_1 is going to hot' }
+		]);
+	});
+
+	it('should use the folder names from settings', () => {
+		// Act
+		const plan = planMoves(
+			[pair('A')],
+			decisions({ a: 'not' }),
+			{ ...defaultMoveFolders, not: 'rejects' },
+			sizes
+		);
+
+		// Assert
+		expect(plan.moves[0].files[0].to).toBe('rejects/A.JPG');
+	});
+
+	it('should total photos and bytes per decision', () => {
+		// Act
+		const plan = planMoves(
+			[pair('A'), pair('B'), pair('C')],
+			decisions({ a: 'hot', b: 'hot', c: 'not' }),
+			defaultMoveFolders,
+			sizes
+		);
+
+		// Assert
+		expect(plan.summary).toEqual({
+			super: { photos: 0, bytes: 0 },
+			hot: { photos: 2, bytes: 48 },
+			not: { photos: 1, bytes: 24 }
+		});
+	});
+});
+
+describe('validFolderName', () => {
+	it('should take a plain name and refuse paths, hidden and empty names', () => {
+		// Assert
+		expect(['keepers', 'Hot picks', '2026 selects'].map(validFolderName)).toEqual([
+			true,
+			true,
+			true
+		]);
+		expect(
+			['', '../out', 'a/b', 'a\\b', '.hidden', 'C:', 'x'.repeat(101)].map(validFolderName)
+		).toEqual(Array(7).fill(false));
+	});
+});
+
+// Helpers
+
+function pair(path: string, sidecars?: string[]): Item {
+	const name = path.slice(path.lastIndexOf('/') + 1);
+	return { id: path.toLowerCase(), name, jpeg: `${path}.JPG`, raw: `${path}.NEF`, sidecars };
+}
+
+function decisions(choices: Record<string, Decision>): Record<string, DecisionRecord> {
+	return Object.fromEntries(
+		Object.entries(choices).map(([id, decision]) => [id, { decision, at: 1, ms: 1, meta: {} }])
+	);
+}
+
+function sizes(path: string): FileInfo | undefined {
+	return path.endsWith('.xmp') ? undefined : { bytes: 12, mtimeMs: 1 };
+}

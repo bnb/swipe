@@ -1,0 +1,56 @@
+{
+	"$schema": "../scenario.schema.json",
+	"description": "A folder's saved decisions are garbled while the app is closed: it says so once, sets the file aside and starts the folder fresh.",
+	"fixture": {
+		"files": [
+			{
+				"name": "C_1.JPG",
+				"kind": "jpeg",
+				"width": 600,
+				"height": 400
+			},
+			{
+				"name": "C_2.JPG",
+				"kind": "jpeg",
+				"width": 600,
+				"height": 400
+			}
+		]
+	},
+	"steps": [
+		{
+			"open": true
+		},
+		{
+			"key": "ArrowRight",
+			"expect": {
+				"decided": 1
+			}
+		},
+		{
+			"corruptDecisions": true
+		},
+		{
+			"open": true,
+			"expect": {
+				"decided": 0,
+				"current": "c_1",
+				"text": ["saved decisions couldn't be read"]
+			}
+		},
+		{
+			"key": "ArrowLeft",
+			"expect": {
+				"decided": 1
+			}
+		},
+		{
+			"relaunch": "folder",
+			"label": "the fresh start sticks",
+			"expect": {
+				"decided": 1,
+				"notText": ["couldn't be read"]
+			}
+		}
+	]
+}

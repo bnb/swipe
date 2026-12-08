@@ -1,0 +1,51 @@
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
+import type { Item, MenuAction, SwipeApi } from './shared/types.ts';
+
+function subscribe<T>(channel: string, listener: (value: T) => void): () => void {
+	const handler = (_event: Electron.IpcRendererEvent, value: T) => listener(value);
+	ipcRenderer.on(channel, handler);
+	return () => ipcRenderer.off(channel, handler);
+}
+
+// A folder from the command line can arrive before the page has subscribed; hold it until then.
+const openPaths: string[] = [];
+let openPathListener: ((path: string) => void) | undefined;
+ipcRenderer.on('open-path', (_event, path: string) => {
+	if (openPathListener) openPathListener(path);
+	else openPaths.push(path);
+});
+
+const api: SwipeApi = {
+	pickFolder: () => ipcRenderer.invoke('pick-folder'),
+	openFolder: (path) => ipcRenderer.invoke('open-folder', path),
+	prepare: (folder, id) => ipcRenderer.invoke('prepare', folder, id),
+	decide: (folder, id, record) => ipcRenderer.invoke('decide', folder, id, record),
+	exportRatings: (folder) => ipcRenderer.invoke('export', folder),
+	previewMove: (folder, folders) => ipcRenderer.invoke('preview-move', folder, folders),
+	move: (folder) => ipcRenderer.invoke('move', folder),
+	undoMove: (folder) => ipcRenderer.invoke('undo-move', folder),
+	notices: () => ipcRenderer.invoke('notices'),
+	allRecords: () => ipcRenderer.invoke('all-records'),
+	settings: () => ipcRenderer.invoke('settings'),
+	saveSettings: (patch) => ipcRenderer.invoke('save-settings', patch),
+	log: (event) => ipcRenderer.send('log', event),
+	pathForFile: (file) => webUtils.getPathForFile(file),
+	onMenu: (listener) => subscribe<MenuAction>('menu', listener),
+	onOpenPath: (listener) => {
+		openPathListener = listener;
+		for (const path of openPaths.splice(0)) listener(path);
+		return () => {
+			openPathListener = undefined;
+		};
+	},
+	onFolderChanged: (listener) => subscribe<Item[]>('folder-changed', listener),
+	onMoveProgress: (listener) => {
+		const handler = (_event: Electron.IpcRendererEvent, done: number, total: number) =>
+			listener(done, total);
+		ipcRenderer.on('move-progress', handler);
+		return () => ipcRenderer.off('move-progress', handler);
+	},
+	harness: process.argv.includes('--swipe-harness')
+};
+
+contextBridge.exposeInMainWorld('swipe', api);

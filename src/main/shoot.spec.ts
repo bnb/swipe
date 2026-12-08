@@ -1,0 +1,300 @@
+import { chmod, link, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { defaultMoveFolders } from '../shared/move-plan.ts';
+import type { Item } from '../shared/types.ts';
+import { testExifTool } from '../../test/exiftool.ts';
+import { writeFixture } from '../../test/fixtures/generate.ts';
+import { PreviewCache } from './cache.ts';
+import { Journal } from './move.ts';
+import { Shoot } from './shoot.ts';
+import { Store } from './store.ts';
+
+const exiftool = testExifTool();
+let base: string;
+let photos: string;
+let shoot: Shoot;
+let changes: Item[][];
+
+beforeEach(async () => {
+	base = await mkdtemp(join(tmpdir(), 'swipe-shoot-'));
+	photos = join(base, 'photos');
+	changes = [];
+	await writeFixture(photos, {
+		files: [
+			{ name: 'DSC_0001.JPG', kind: 'jpeg', width: 120, height: 80 },
+			{ name: 'DSC_0001.NEF', kind: 'raw', width: 120, height: 80 },
+			{ name: 'DSC_0002.JPG', kind: 'jpeg', width: 120, height: 80 }
+		]
+	});
+	shoot = make();
+});
+
+afterEach(async () => {
+	await shoot.close();
+	await shoot.deps.store.flush();
+	await rm(base, { recursive: true, force: true });
+});
+
+afterAll(async () => {
+	await exiftool.end();
+});
+
+describe('Shoot.open', () => {
+	it('should list the photos with no decisions and nothing to undo', async () => {
+		// Act
+		const result = await shoot.open(photos);
+
+		// Assert
+		expect(result.ok && result.folder.items.map((item) => item.id)).toEqual([
+			'dsc_0001',
+			'dsc_0002'
+		]);
+		expect(result.ok && result.folder).toMatchObject({
+			decisions: {},
+			exported: 0,
+			canUndoMove: false,
+			setAside: false
+		});
+	});
+
+	it('should explain a folder that is missing or a file', async () => {
+		// Act
+		const missing = await shoot.open(join(base, 'nope'));
+		const file = await shoot.open(join(photos, 'DSC_0002.JPG'));
+
+		// Assert
+		expect(missing).toMatchObject({ ok: false, reason: 'Folder not found' });
+		expect(file).toMatchObject({ ok: false, reason: 'Not a folder' });
+	});
+
+	it('should explain a folder it may not read, or one it cannot reach', async () => {
+		// Arrange
+		await writeFixture(join(base, 'locked'), { files: [] });
+		await chmod(join(base, 'locked'), 0o000);
+
+		// Act
+		const locked = await shoot.open(join(base, 'locked'));
+		const through = await shoot.open(join(photos, 'DSC_0002.JPG', 'inside'));
+		await chmod(join(base, 'locked'), 0o755);
+
+		// Assert
+		expect(locked).toMatchObject({ ok: false, reason: 'No permission to read it' });
+		expect(through).toMatchObject({ ok: false, reason: 'It could not be read' });
+	});
+
+	it('should refuse work for a folder that is not the open one', async () => {
+		// Arrange
+		await shoot.open(photos);
+
+		// Assert
+		expect(() => shoot.decide(base, 'dsc_0001', null)).toThrow('is not the open folder');
+	});
+});
+
+describe('Shoot.move', () => {
+	it('should preview, move with decisions following, and undo', async () => {
+		// Arrange
+		await shoot.open(photos);
+		await shoot.decide(photos, 'dsc_0001', { decision: 'super', at: 1, ms: 1 });
+		await shoot.decide(photos, 'dsc_0002', { decision: 'not', at: 1, ms: 1 });
+
+		// Act
+		const preview = await shoot.previewMove(photos, defaultMoveFolders);
+		const moved = await shoot.move(photos);
+		const undone = await shoot.undoMove(photos);
+
+		// Assert
+		expect(preview.summary.super.photos).toBe(1);
+		expect(moved.moved).toBe(2);
+		expect(moved.folder.items.map((item) => item.id)).toEqual(['not/dsc_0002', 'super/dsc_0001']);
+		expect(Object.keys(moved.folder.decisions).toSorted()).toEqual([
+			'not/dsc_0002',
+			'super/dsc_0001'
+		]);
+		expect(moved.folder.canUndoMove).toBe(true);
+		expect(undone.moved).toBe(2);
+		expect(Object.keys(undone.folder.decisions).toSorted()).toEqual(['dsc_0001', 'dsc_0002']);
+		expect((await readdir(photos)).toSorted()).toEqual([
+			'DSC_0001.JPG',
+			'DSC_0001.NEF',
+			'DSC_0001.xmp',
+			'DSC_0002.JPG',
+			'DSC_0002.xmp'
+		]);
+	});
+
+	it('should refuse folder names that leave the shoot, and a move nobody previewed', async () => {
+		// Arrange
+		await shoot.open(photos);
+
+		// Assert
+		await expect(
+			shoot.previewMove(photos, { ...defaultMoveFolders, not: '../trash' })
+		).rejects.toThrow(/can't be a folder name/);
+		await expect(shoot.move(photos)).rejects.toThrow('Nothing planned');
+		await expect(shoot.undoMove(photos)).rejects.toThrow('No move to undo');
+	});
+});
+
+describe('Shoot watching', () => {
+	it('should tell the window about photos added behind its back', async () => {
+		// Arrange
+		await shoot.open(photos);
+
+		// Act
+		await writeFixture(photos, {
+			files: [{ name: 'DSC_0003.JPG', kind: 'jpeg', width: 60, height: 40 }]
+		});
+
+		// Assert
+		await vi.waitFor(() => expect(changes.at(-1)?.map((item) => item.id)).toContain('dsc_0003'), {
+			timeout: 5000
+		});
+	});
+});
+
+describe('Shoot watching', () => {
+	it('should stay quiet about files that are not photos', async () => {
+		// Arrange: a first change proves the watcher is listening.
+		await shoot.open(photos);
+		await writeFixture(photos, {
+			files: [{ name: 'DSC_0009.JPG', kind: 'jpeg', width: 60, height: 40 }]
+		});
+		await vi.waitFor(() => expect(changes).toHaveLength(1), { timeout: 5000 });
+		const seen = changes.length;
+
+		// Act
+		await writeFile(join(photos, 'notes.txt'), 'hello');
+		// Long past the watcher's write settling (300 ms) and relist debounce (250 ms).
+		await new Promise((done) => setTimeout(done, 1500));
+
+		// Assert
+		expect(changes).toHaveLength(seen);
+	});
+
+	it('should stay quiet when the open folder itself is deleted', async () => {
+		// Arrange
+		await shoot.open(photos);
+		const seen = changes.length;
+
+		// Act
+		await rm(photos, { recursive: true });
+		await new Promise((done) => setTimeout(done, 900));
+
+		// Assert
+		expect(changes).toHaveLength(seen);
+	});
+});
+
+describe('Shoot.recover', () => {
+	it('should say how many photos a cut-off move put back', async () => {
+		// Arrange: one photo half placed when the app died, in a batch for another folder too.
+		const journals = join(base, 'moves');
+		const journal = await Journal.create(journals, {
+			kind: 'move',
+			root: photos,
+			moves: ['DSC_0001.JPG', 'DSC_0002.JPG'].map((file, index) => ({
+				id: `p${index}`,
+				newId: `hot/p${index}`,
+				name: file,
+				decision: 'hot' as const,
+				files: [{ from: file, to: `hot/${file}` }]
+			}))
+		});
+		await journal.write({ move: 0, placed: 0, how: 'link' });
+		await journal.write({ move: 1, placed: 0, how: 'link' });
+		await Journal.create(journals, { kind: 'move', root: join(base, 'other'), moves: [] });
+
+		// Act
+		await shoot.recover();
+
+		// Assert
+		expect(shoot.notices()).toEqual([{ message: 'A move was cut off: put 2 photos back.' }]);
+		expect((await shoot.open(photos)).ok).toBe(true);
+	});
+
+	it('should finish a cut-off move, say so once, and re-key decisions when the folder opens', async () => {
+		// Arrange: the app died after committing DSC_0002's move but before saving its new id.
+		await shoot.open(photos);
+		await shoot.decide(photos, 'dsc_0002', { decision: 'hot', at: 1, ms: 1 });
+		await shoot.deps.store.flush();
+		await shoot.close();
+		const journals = join(base, 'moves');
+		const journal = await Journal.create(journals, {
+			kind: 'move',
+			root: photos,
+			moves: [
+				{
+					id: 'dsc_0002',
+					newId: 'hot/dsc_0002',
+					name: 'DSC_0002',
+					decision: 'hot',
+					files: [{ from: 'DSC_0002.JPG', to: 'hot/DSC_0002.JPG' }]
+				}
+			]
+		});
+		await writeFixture(join(photos, 'hot'), { files: [] });
+		await link(join(photos, 'DSC_0002.JPG'), join(photos, 'hot/DSC_0002.JPG'));
+		await journal.write({ move: 0, commit: true });
+		shoot = make();
+
+		// Act
+		await shoot.recover();
+		const notices = shoot.notices();
+		const result = await shoot.open(photos);
+
+		// Assert
+		expect(notices).toEqual([{ message: 'A move was cut off: finished moving 1 photo.' }]);
+		expect(shoot.notices()).toEqual([]);
+		expect(result.ok && Object.keys(result.folder.decisions)).toEqual(['hot/dsc_0002']);
+	});
+});
+
+describe('Shoot.exportRatings', () => {
+	it('should write sidecars for decided photos', async () => {
+		// Arrange
+		await shoot.open(photos);
+		await shoot.decide(photos, 'dsc_0001', { decision: 'hot', at: 1, ms: 1 });
+
+		// Act
+		const result = await shoot.exportRatings(photos);
+
+		// Assert
+		expect(result).toEqual({ written: 1, cleared: 0, failed: [] });
+	});
+
+	it('should say when saved decisions were set aside', async () => {
+		// Arrange
+		await shoot.open(photos);
+		await shoot.decide(photos, 'dsc_0001', { decision: 'hot', at: 1, ms: 1 });
+		await shoot.deps.store.flush();
+		await shoot.close();
+		const folders = join(base, 'data', 'folders');
+		const [file] = await readdir(folders);
+		await writeFile(join(folders, file), 'not json');
+		shoot = make();
+
+		// Act
+		const result = await shoot.open(photos);
+
+		// Assert
+		expect(result.ok && result.folder).toMatchObject({ decisions: {}, setAside: true });
+	});
+});
+
+// Helpers
+
+function make(): Shoot {
+	const store = new Store(join(base, 'data'), () => undefined, 5);
+	return new Shoot({
+		store,
+		exiftool,
+		cache: new PreviewCache(join(base, 'previews'), 10_000_000),
+		urls: { urlFor: (path) => path, previewUrlFor: (id) => id },
+		journals: join(base, 'moves'),
+		onChanged: (items) => changes.push(items),
+		onMoveProgress: () => undefined
+	});
+}

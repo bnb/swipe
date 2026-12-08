@@ -1,0 +1,425 @@
+import { createHash } from 'node:crypto';
+import {
+	chmod,
+	copyFile,
+	lstat,
+	mkdir,
+	mkdtemp,
+	readdir,
+	readFile,
+	rm,
+	stat,
+	symlink,
+	utimes,
+	writeFile
+} from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { defaultMoveFolders, planMoves } from '../shared/move-plan.ts';
+import type { Decision, DecisionRecord } from '../shared/types.ts';
+import { listFiles, listItems } from './folder.ts';
+import { Journal, lastMove, recover, runBatch, sameFile, undoBatch, type MoveFs } from './move.ts';
+
+let base: string;
+let root: string;
+let journals: string;
+
+beforeEach(async () => {
+	base = await mkdtemp(join(tmpdir(), 'swipe-move-'));
+	root = join(base, 'shoot');
+	journals = join(base, 'moves');
+	await mkdir(root);
+});
+
+afterEach(async () => {
+	await chmod(root, 0o755).catch(() => undefined);
+	await rm(base, { recursive: true, force: true });
+});
+
+describe('runBatch', () => {
+	it('should move each decided photo with its sidecars, byte for byte', async () => {
+		// Arrange
+		await files({
+			'DSC_1.JPG': 'jpeg one',
+			'DSC_1.NEF': 'raw one',
+			'DSC_1.xmp': 'xmp',
+			'DSC_2.JPG': 'jpeg two'
+		});
+		const before = await hashes();
+
+		// Act
+		const outcome = await move({ dsc_1: 'super', dsc_2: 'not' });
+
+		// Assert
+		expect(outcome.moved.map((entry) => entry.newId)).toEqual(['super/dsc_1', 'not/dsc_2']);
+		expect(await hashes()).toEqual(
+			renamed(before, {
+				'DSC_1.JPG': 'super/DSC_1.JPG',
+				'DSC_1.NEF': 'super/DSC_1.NEF',
+				'DSC_1.xmp': 'super/DSC_1.xmp',
+				'DSC_2.JPG': 'not/DSC_2.JPG'
+			})
+		);
+	});
+
+	it('should leave a photo whole where it is when its target name is taken', async () => {
+		// Arrange
+		await files({ 'DSC_1.JPG': 'mine', 'DSC_1.NEF': 'raw', 'hot/DSC_1.NEF': 'someone else' });
+		const before = await hashes();
+
+		// Act
+		const outcome = await move({ dsc_1: 'hot' });
+
+		// Assert
+		expect(outcome.collisions).toEqual([{ name: 'DSC_1', reason: 'hot/DSC_1.NEF already exists' }]);
+		expect(await hashes()).toEqual(before);
+	});
+
+	it('should refuse a photo that changed after the move was planned', async () => {
+		// Arrange
+		await files({ 'DSC_1.JPG': 'jpeg' });
+		const plan = await planFor({ dsc_1: 'hot' });
+		await utimes(join(root, 'DSC_1.JPG'), new Date(2020, 1, 1), new Date(2020, 1, 1));
+
+		// Act
+		const outcome = await runBatch(
+			await Journal.create(journals, { kind: 'move', root, moves: plan.moves })
+		);
+
+		// Assert
+		expect(outcome.changed).toEqual([
+			{ name: 'DSC_1', reason: 'DSC_1.JPG changed since the move was planned' }
+		]);
+		expect(await readdir(root)).toEqual(['DSC_1.JPG']);
+	});
+
+	it('should move a photo without a sidecar that went missing', async () => {
+		// Arrange
+		await files({ 'DSC_1.JPG': 'jpeg', 'DSC_1.THM': 'thumb' });
+		const plan = await planFor({ dsc_1: 'hot' });
+		await rm(join(root, 'DSC_1.THM'));
+
+		// Act
+		const outcome = await runBatch(
+			await Journal.create(journals, { kind: 'move', root, moves: plan.moves })
+		);
+
+		// Assert
+		expect(outcome.moved).toHaveLength(1);
+		expect((await readdir(join(root, 'hot'))).toSorted()).toEqual(['DSC_1.JPG']);
+	});
+
+	it('should refuse a photo whose file is gone since the plan', async () => {
+		// Arrange
+		await files({ 'DSC_1.JPG': 'jpeg' });
+		const plan = await planFor({ dsc_1: 'hot' });
+		await rm(join(root, 'DSC_1.JPG'));
+
+		// Act
+		const outcome = await runBatch(
+			await Journal.create(journals, { kind: 'move', root, moves: plan.moves }),
+			{ stepDelayMs: 1 }
+		);
+
+		// Assert
+		expect(outcome.changed).toEqual([{ name: 'DSC_1', reason: 'DSC_1.JPG is gone' }]);
+	});
+
+	it('should copy, check and only then remove across volumes', async () => {
+		// Arrange: a link that fails like it does between two disks.
+		await files({ 'DSC_1.JPG': 'jpeg bytes', 'DSC_1.NEF': 'raw bytes' });
+		const before = await hashes();
+		const otherDisk: MoveFs = {
+			link: () => Promise.reject(Object.assign(new Error('cross-device link'), { code: 'EXDEV' })),
+			copyFile
+		};
+
+		// Act
+		const outcome = await move({ dsc_1: 'super' }, otherDisk);
+
+		// Assert
+		expect(outcome.moved).toHaveLength(1);
+		const after = await hashes();
+		expect(after.hash).toEqual(
+			renamed(before, { 'DSC_1.JPG': 'super/DSC_1.JPG', 'DSC_1.NEF': 'super/DSC_1.NEF' }).hash
+		);
+		// utimes takes seconds as a float, so the copy keeps the time to the microsecond, not the nanosecond.
+		expect(after.mtime['super/DSC_1.NEF']).toBeCloseTo(before.mtime['DSC_1.NEF'], 0);
+	});
+
+	it('should throw away a copy that does not match and keep the original', async () => {
+		// Arrange: a disk that garbles what it's given.
+		await files({ 'DSC_1.JPG': 'the real bytes' });
+		const before = await hashes();
+		const badDisk: MoveFs = {
+			link: () => Promise.reject(Object.assign(new Error('cross-device link'), { code: 'EXDEV' })),
+			copyFile: (_from, to) => writeFile(to, 'garbled', { flag: 'wx' })
+		};
+
+		// Act
+		const outcome = await move({ dsc_1: 'hot' }, badDisk);
+
+		// Assert
+		expect(outcome.failed[0].reason).toMatch(/doesn't match/);
+		expect(await hashes()).toEqual(before);
+	});
+
+	it('should report a folder it may not write to and lose nothing', async () => {
+		// Arrange
+		await files({ 'DSC_1.JPG': 'jpeg' });
+		const plan = await planFor({ dsc_1: 'hot' });
+		await chmod(root, 0o555);
+
+		// Act
+		const outcome = await runBatch(
+			await Journal.create(journals, { kind: 'move', root, moves: plan.moves })
+		);
+
+		// Assert
+		expect(outcome.failed[0].reason).toMatch(/EACCES|permission/i);
+		expect(await readFile(join(root, 'DSC_1.JPG'), 'utf8')).toBe('jpeg');
+	});
+
+	it('should move a symlinked photo as a link to the same file', async () => {
+		// Arrange
+		await files({ 'elsewhere/real.JPG': 'pixels' });
+		await symlink(join(root, 'elsewhere/real.JPG'), join(root, 'LINK.JPG'));
+
+		// Act
+		await move({ link: 'hot' });
+
+		// Assert
+		expect((await lstat(join(root, 'hot/LINK.JPG'))).isSymbolicLink()).toBe(true);
+		expect(await readFile(join(root, 'hot/LINK.JPG'), 'utf8')).toBe('pixels');
+		expect(await readFile(join(root, 'elsewhere/real.JPG'), 'utf8')).toBe('pixels');
+	});
+});
+
+describe('undoBatch', () => {
+	it('should put every moved file back exactly', async () => {
+		// Arrange
+		await files({ 'DSC_1.JPG': 'a', 'DSC_1.NEF': 'b', 'DSC_2.JPG': 'c', 'DSC_3.JPG': 'd' });
+		const before = await hashes();
+		await move({ dsc_1: 'super', dsc_2: 'not' });
+
+		// Act
+		const last = await lastMove(journals, root);
+		const outcome = await undoBatch(journals, last!, { stepDelayMs: 1 });
+
+		// Assert
+		expect(outcome.moved).toHaveLength(2);
+		expect(await hashes()).toEqual(before);
+		expect((await readdir(root)).toSorted()).toEqual([
+			'DSC_1.JPG',
+			'DSC_1.NEF',
+			'DSC_2.JPG',
+			'DSC_3.JPG'
+		]);
+		expect(await lastMove(journals, root)).toBeUndefined();
+	});
+
+	it('should keep a decision folder that holds something else after the undo', async () => {
+		// Arrange
+		await files({ 'DSC_1.JPG': 'a', 'hot/notes.txt': 'mine' });
+		await move({ dsc_1: 'hot' });
+
+		// Act
+		await undoBatch(journals, (await lastMove(journals, root))!);
+
+		// Assert
+		expect(await readdir(join(root, 'hot'))).toEqual(['notes.txt']);
+	});
+
+	it('should have nothing to undo after a move where nothing moved', async () => {
+		// Arrange
+		await files({ 'DSC_1.JPG': 'mine', 'hot/DSC_1.JPG': 'theirs' });
+
+		// Act
+		await move({ dsc_1: 'hot' });
+
+		// Assert
+		expect(await lastMove(journals, root)).toBeUndefined();
+		expect(await lastMove(journals, join(base, 'elsewhere'))).toBeUndefined();
+	});
+});
+
+describe('recover', () => {
+	it('should roll a photo back when the crash came before its commit', async () => {
+		// Arrange: the JPEG was linked into place, then the app died.
+		await files({ 'DSC_1.JPG': 'jpeg', 'DSC_1.NEF': 'raw' });
+		const before = await hashes();
+		const journal = await Journal.create(journals, {
+			kind: 'move',
+			root,
+			moves: (await planFor({ dsc_1: 'hot' })).moves
+		});
+		await files({ 'hot/DSC_1.JPG': 'jpeg' });
+		await journal.write({ move: 0, placed: 0, how: 'copy' });
+
+		// Act
+		const [result] = await recover(journals);
+
+		// Assert
+		expect(result.back.map((entry) => entry.id)).toEqual(['dsc_1']);
+		expect(await hashes()).toEqual(before);
+	});
+
+	it('should finish a photo when the crash came after its commit', async () => {
+		// Arrange: both files placed and the commit logged; one source already removed.
+		await files({ 'DSC_1.JPG': 'jpeg', 'DSC_1.NEF': 'raw' });
+		const before = await hashes();
+		const journal = await Journal.create(journals, {
+			kind: 'move',
+			root,
+			moves: (await planFor({ dsc_1: 'hot' })).moves
+		});
+		await files({ 'hot/DSC_1.JPG': 'jpeg', 'hot/DSC_1.NEF': 'raw' });
+		await rm(join(root, 'DSC_1.JPG'));
+		await journal.write({ move: 0, commit: true });
+
+		// Act
+		const [result] = await recover(journals);
+
+		// Assert
+		expect(result.forward.map((entry) => entry.id)).toEqual(['dsc_1']);
+		expect((await hashes()).hash).toEqual(
+			renamed(before, { 'DSC_1.JPG': 'hot/DSC_1.JPG', 'DSC_1.NEF': 'hot/DSC_1.NEF' }).hash
+		);
+	});
+
+	it('should settle each photo of a batch by how far it got', async () => {
+		// Arrange: photo 0 finished, photo 1 never started, photo 2 half placed.
+		await files({ 'A.JPG': 'a', 'B.JPG': 'b', 'C.JPG': 'c', 'C.NEF': 'c raw' });
+		const before = await hashes();
+		const plan = await planFor({ a: 'hot', b: 'hot', c: 'hot' });
+		const journal = await Journal.create(journals, { kind: 'move', root, moves: plan.moves });
+		await files({ 'hot/A.JPG': 'a', 'hot/C.JPG': 'c' });
+		await rm(join(root, 'A.JPG'));
+		await journal.write({ move: 0, commit: true });
+		await journal.write({ move: 0, done: true });
+		await journal.write({ move: 2, placed: 0, how: 'link' });
+
+		// Act
+		const [result] = await recover(journals);
+
+		// Assert
+		expect(result.forward).toEqual([]);
+		expect(result.back.map((entry) => entry.id)).toEqual(['c']);
+		expect((await hashes()).hash).toEqual(renamed(before, { 'A.JPG': 'hot/A.JPG' }).hash);
+	});
+
+	it('should close a batch that crashed before its first step', async () => {
+		// Arrange
+		await files({ 'A.JPG': 'a' });
+		await Journal.create(journals, {
+			kind: 'move',
+			root,
+			moves: (await planFor({ a: 'hot' })).moves
+		});
+
+		// Act
+		const [result] = await recover(journals);
+
+		// Assert
+		expect(result).toMatchObject({ forward: [], back: [] });
+		expect(await recover(journals)).toEqual([]);
+	});
+
+	it('should never remove a file whose twin differs', async () => {
+		// Arrange: a half-written copy sits at the target.
+		await files({ 'DSC_1.JPG': 'the real photo' });
+		const journal = await Journal.create(journals, {
+			kind: 'move',
+			root,
+			moves: (await planFor({ dsc_1: 'hot' })).moves
+		});
+		await files({ 'hot/DSC_1.JPG': 'the real' });
+		await journal.write({ move: 0, placed: 0, how: 'copy' });
+
+		// Act
+		await recover(journals);
+
+		// Assert
+		expect(await readFile(join(root, 'DSC_1.JPG'), 'utf8')).toBe('the real photo');
+		expect(await readFile(join(root, 'hot/DSC_1.JPG'), 'utf8')).toBe('the real');
+	});
+
+	it('should leave finished batches alone and survive a torn last line', async () => {
+		// Arrange
+		await files({ 'DSC_1.JPG': 'jpeg' });
+		await move({ dsc_1: 'hot' });
+		const [{ journal }] = await Journal.load(journals);
+		await writeFile(join(journals, `${journal.batch.id}.log`), '{"move":0,"comm', { flag: 'a' });
+
+		// Act
+		const recovered = await recover(journals);
+
+		// Assert
+		expect(recovered).toEqual([]);
+	});
+});
+
+describe('sameFile', () => {
+	it('should tell identical copies from different files', async () => {
+		// Arrange
+		await files({ a: 'same', b: 'same', c: 'diff' });
+
+		// Assert
+		expect(await sameFile(join(root, 'a'), join(root, 'b'))).toBe(true);
+		expect(await sameFile(join(root, 'a'), join(root, 'c'))).toBe(false);
+		expect(await sameFile(join(root, 'a'), join(root, 'missing'))).toBe(false);
+	});
+});
+
+// Helpers
+
+async function files(contents: Record<string, string>): Promise<void> {
+	for (const [path, text] of Object.entries(contents)) {
+		await mkdir(join(root, path, '..'), { recursive: true });
+		await writeFile(join(root, path), text);
+	}
+}
+
+async function planFor(choices: Record<string, Decision>) {
+	const items = await listItems(root);
+	const decided: Record<string, DecisionRecord> = Object.fromEntries(
+		Object.entries(choices).map(([id, decision]) => [id, { decision, at: 1, ms: 1, meta: {} }])
+	);
+	const info = new Map<string, { bytes: number; mtimeMs: number }>();
+	for (const path of await listFiles(root)) {
+		const { size, mtimeMs } = await stat(join(root, path));
+		info.set(path, { bytes: size, mtimeMs });
+	}
+	return planMoves(items, decided, defaultMoveFolders, (path) => info.get(path));
+}
+
+async function move(choices: Record<string, Decision>, fs?: MoveFs) {
+	const plan = await planFor(choices);
+	return runBatch(await Journal.create(journals, { kind: 'move', root, moves: plan.moves }), {
+		fs
+	});
+}
+
+/** Content hash and mtime of every file under the shoot, by relative path. */
+async function hashes(): Promise<{ hash: Record<string, string>; mtime: Record<string, number> }> {
+	const hash: Record<string, string> = {};
+	const mtime: Record<string, number> = {};
+	for (const path of (await listFiles(root)).toSorted()) {
+		hash[path] = createHash('sha256')
+			.update(await readFile(join(root, path)))
+			.digest('hex');
+		mtime[path] = (await stat(join(root, path))).mtimeMs;
+	}
+	return { hash, mtime };
+}
+
+function renamed(before: Awaited<ReturnType<typeof hashes>>, moves: Record<string, string>) {
+	const rename = (record: Record<string, string | number>) =>
+		Object.fromEntries(
+			Object.entries(record)
+				.map(([path, value]) => [moves[path] ?? path, value])
+				.toSorted(([a], [b]) => String(a).localeCompare(String(b)))
+		);
+	return { hash: rename(before.hash), mtime: rename(before.mtime) };
+}

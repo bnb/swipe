@@ -1,0 +1,90 @@
+{
+	"$schema": "../scenario.schema.json",
+	"description": "Holding Space keeps showing RAWs while moving on, falling back to the JPEG where there is none.",
+	"fixture": {
+		"files": [
+			{
+				"name": "S_1.JPG",
+				"kind": "jpeg"
+			},
+			{
+				"name": "S_1.NEF",
+				"kind": "raw"
+			},
+			{
+				"name": "S_2.JPG",
+				"kind": "jpeg"
+			},
+			{
+				"name": "S_2.NEF",
+				"kind": "raw"
+			},
+			{
+				"name": "S_3.JPG",
+				"kind": "jpeg"
+			},
+			{
+				"name": "S_4.JPG",
+				"kind": "jpeg"
+			},
+			{
+				"name": "S_4.NEF",
+				"kind": "raw"
+			}
+		]
+	},
+	"steps": [
+		{
+			"open": true
+		},
+		{
+			"hold": "Space",
+			"expect": {
+				"variant": "raw",
+				"current": "s_1"
+			}
+		},
+		{
+			"key": "ArrowRight",
+			"expect": {
+				"raw": true,
+				"variant": "raw",
+				"current": "s_2",
+				"displayState": "ready"
+			}
+		},
+		{
+			"key": "ArrowRight",
+			"expect": {
+				"raw": true,
+				"variant": "jpeg",
+				"current": "s_3",
+				"displayState": "ready"
+			}
+		},
+		{
+			"key": "ArrowRight",
+			"expect": {
+				"raw": true,
+				"variant": "raw",
+				"current": "s_4",
+				"displayState": "ready"
+			}
+		},
+		{
+			"key": "z",
+			"expect": {
+				"raw": true,
+				"current": "s_3",
+				"variant": "jpeg"
+			}
+		},
+		{
+			"release": "Space",
+			"expect": {
+				"raw": false,
+				"variant": "jpeg"
+			}
+		}
+	]
+}

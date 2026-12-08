@@ -1,0 +1,93 @@
+{
+	"$schema": "../scenario.schema.json",
+	"description": "A memory card layout with DCIM subfolders, a symlinked photo and a symlink loop: every photo shows once.",
+	"fixture": {
+		"files": [
+			{
+				"name": "DCIM/100MSDCF/DSC_0001.JPG",
+				"kind": "jpeg",
+				"width": 600,
+				"height": 400
+			},
+			{
+				"name": "DCIM/100MSDCF/DSC_0001.ARW",
+				"kind": "raw",
+				"width": 600,
+				"height": 400
+			},
+			{
+				"name": "DCIM/101MSDCF/DSC_0001.JPG",
+				"kind": "jpeg",
+				"width": 600,
+				"height": 400
+			},
+			{
+				"name": "DCIM/101MSDCF/loop",
+				"kind": "symlink",
+				"target": "../.."
+			},
+			{
+				"name": "PRIVATE/M4ROOT/THMBNL/thumb.txt",
+				"kind": "text"
+			},
+			{
+				"name": "linked.JPG",
+				"kind": "symlink",
+				"target": "DCIM/101MSDCF/DSC_0001.JPG"
+			}
+		]
+	},
+	"steps": [
+		{
+			"open": true,
+			"expect": {
+				"total": 3,
+				"current": "dcim/100msdcf/dsc_0001"
+			}
+		},
+		{
+			"hold": "Space",
+			"expect": {
+				"variant": "raw",
+				"displayState": "ready"
+			}
+		},
+		{
+			"release": "Space"
+		},
+		{
+			"key": "i",
+			"expect": {
+				"text": ["DCIM/100MSDCF/DSC_0001.JPG + DCIM/100MSDCF/DSC_0001.ARW"]
+			}
+		},
+		{
+			"key": "ArrowRight",
+			"expect": {
+				"current": "dcim/101msdcf/dsc_0001"
+			}
+		},
+		{
+			"key": "ArrowRight",
+			"expect": {
+				"current": "linked",
+				"displayState": "ready"
+			}
+		},
+		{
+			"key": "ArrowLeft",
+			"expect": {
+				"screen": "done"
+			}
+		},
+		{
+			"move": true,
+			"expect": {
+				"text": ["Moved 2 photos", "Another photo named DSC_0001 is going to hot"]
+			}
+		},
+		{
+			"key": "Escape"
+		}
+	]
+}

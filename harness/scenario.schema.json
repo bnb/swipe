@@ -1,0 +1,403 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"title": "Harness scenario",
+	"description": "A fixture folder to generate and the steps to drive through it. The file name is the scenario's name.",
+	"type": "object",
+	"required": ["description", "fixture", "steps"],
+	"additionalProperties": false,
+	"properties": {
+		"$schema": {
+			"type": "string"
+		},
+		"description": {
+			"type": "string"
+		},
+		"paintBudgetMs": {
+			"type": "number",
+			"description": "Budget for photos decoded before the key went down. Defaults to 16."
+		},
+		"fixture": {
+			"type": "object",
+			"additionalProperties": false,
+			"properties": {
+				"files": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/file"
+					}
+				},
+				"bulk": {
+					"type": "object",
+					"required": ["count", "pattern"],
+					"additionalProperties": false,
+					"properties": {
+						"count": {
+							"type": "integer",
+							"minimum": 1
+						},
+						"pattern": {
+							"type": "string",
+							"pattern": "\\{n\\}"
+						},
+						"width": {
+							"type": "integer",
+							"minimum": 1
+						},
+						"height": {
+							"type": "integer",
+							"minimum": 1
+						},
+						"raw": {
+							"type": "string",
+							"description": "RAW extension to pair with every JPEG, like NEF."
+						}
+					}
+				}
+			}
+		},
+		"steps": {
+			"type": "array",
+			"minItems": 1,
+			"items": {
+				"$ref": "#/$defs/step"
+			}
+		},
+		"moveStepDelayMs": {
+			"type": "number",
+			"description": "Pause after each step of a move, so killDuringMove lands in the middle of one."
+		}
+	},
+	"$defs": {
+		"file": {
+			"type": "object",
+			"required": ["name", "kind"],
+			"additionalProperties": false,
+			"properties": {
+				"name": {
+					"type": "string"
+				},
+				"kind": {
+					"enum": ["jpeg", "raw", "corrupt", "text", "unreadable", "symlink"]
+				},
+				"width": {
+					"type": "integer",
+					"minimum": 1
+				},
+				"height": {
+					"type": "integer",
+					"minimum": 1
+				},
+				"color": {
+					"type": "string"
+				},
+				"preview": {
+					"type": "boolean"
+				},
+				"exif": {
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"make": {
+							"type": "string"
+						},
+						"model": {
+							"type": "string"
+						},
+						"lens": {
+							"type": "string"
+						},
+						"focalLength": {
+							"type": "number"
+						},
+						"aperture": {
+							"type": "number"
+						},
+						"shutter": {
+							"type": "string"
+						},
+						"iso": {
+							"type": "number"
+						},
+						"capturedAt": {
+							"type": "string"
+						},
+						"orientation": {
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 8
+						}
+					}
+				},
+				"target": {
+					"type": "string",
+					"description": "Symlinks only: what the link points at."
+				}
+			}
+		},
+		"decision": {
+			"enum": ["hot", "not", "super"]
+		},
+		"expect": {
+			"type": "object",
+			"additionalProperties": false,
+			"properties": {
+				"screen": {
+					"enum": ["start", "loading", "error", "empty", "filtered-empty", "done", "viewer"]
+				},
+				"cursor": {
+					"type": "integer"
+				},
+				"total": {
+					"type": "integer"
+				},
+				"current": {
+					"type": "string"
+				},
+				"decision": {
+					"oneOf": [
+						{
+							"$ref": "#/$defs/decision"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"decisions": {
+					"type": "object",
+					"additionalProperties": {
+						"oneOf": [
+							{
+								"$ref": "#/$defs/decision"
+							},
+							{
+								"type": "null"
+							}
+						]
+					}
+				},
+				"decided": {
+					"type": "integer"
+				},
+				"variant": {
+					"enum": ["jpeg", "raw"]
+				},
+				"displayState": {
+					"enum": ["ready", "error", "missing"]
+				},
+				"info": {
+					"type": "boolean"
+				},
+				"raw": {
+					"type": "boolean"
+				},
+				"hint": {
+					"type": "boolean"
+				},
+				"stats": {
+					"type": "boolean"
+				},
+				"filter": {
+					"enum": ["all", "undecided", "hot", "not", "super"]
+				},
+				"text": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"notText": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"sidecars": {
+					"type": "object",
+					"additionalProperties": {
+						"type": "number"
+					}
+				},
+				"unlocked": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"openWithinMs": {
+					"type": "number"
+				},
+				"files": {
+					"type": "object",
+					"additionalProperties": {
+						"type": "boolean"
+					},
+					"description": "Paths under the fixture folder that must exist (true) or not (false)."
+				},
+				"lastPaintMs": {
+					"type": "number",
+					"description": "The step's last paint must take at most this many ms."
+				}
+			}
+		},
+		"step": {
+			"type": "object",
+			"properties": {
+				"label": {
+					"type": "string"
+				},
+				"expect": {
+					"$ref": "#/$defs/expect"
+				}
+			},
+			"oneOf": [
+				{
+					"required": ["open"],
+					"properties": {
+						"open": {
+							"oneOf": [
+								{
+									"const": true
+								},
+								{
+									"type": "string"
+								}
+							]
+						}
+					}
+				},
+				{
+					"required": ["key"],
+					"properties": {
+						"key": {
+							"type": "string"
+						},
+						"times": {
+							"type": "integer",
+							"minimum": 1
+						},
+						"delayMs": {
+							"type": "integer",
+							"minimum": 0
+						}
+					}
+				},
+				{
+					"required": ["hold"],
+					"properties": {
+						"hold": {
+							"type": "string"
+						}
+					}
+				},
+				{
+					"required": ["release"],
+					"properties": {
+						"release": {
+							"type": "string"
+						}
+					}
+				},
+				{
+					"required": ["export"],
+					"properties": {
+						"export": {
+							"const": true
+						}
+					}
+				},
+				{
+					"required": ["relaunch"],
+					"properties": {
+						"relaunch": {
+							"description": "true restarts the app; \"folder\" restarts it with the fixture folder on the command line.",
+							"enum": [true, "folder"]
+						}
+					}
+				},
+				{
+					"required": ["wait"],
+					"properties": {
+						"wait": {
+							"type": "integer",
+							"minimum": 0
+						}
+					}
+				},
+				{
+					"required": ["move"],
+					"properties": {
+						"move": {
+							"const": true
+						}
+					}
+				},
+				{
+					"required": ["undoMove"],
+					"properties": {
+						"undoMove": {
+							"const": true
+						}
+					}
+				},
+				{
+					"required": ["killDuringMove"],
+					"properties": {
+						"killDuringMove": {
+							"type": "integer",
+							"minimum": 1,
+							"description": "Start a move, kill the app once its journal has logged this many steps, and start it again."
+						}
+					}
+				},
+				{
+					"required": ["otherVolume"],
+					"properties": {
+						"otherVolume": {
+							"type": "string",
+							"description": "Put this decision folder on a small disk image, before opening."
+						}
+					}
+				},
+				{
+					"required": ["readOnly"],
+					"properties": {
+						"readOnly": {
+							"type": "boolean"
+						}
+					}
+				},
+				{
+					"required": ["corruptDecisions"],
+					"properties": {
+						"corruptDecisions": {
+							"const": true
+						}
+					}
+				},
+				{
+					"required": ["addFiles"],
+					"properties": {
+						"addFiles": {
+							"type": "array",
+							"items": {
+								"$ref": "#/$defs/file"
+							}
+						}
+					}
+				},
+				{
+					"required": ["removeFiles"],
+					"properties": {
+						"removeFiles": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							}
+						}
+					}
+				}
+			]
+		}
+	}
+}

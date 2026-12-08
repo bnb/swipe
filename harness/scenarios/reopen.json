@@ -1,0 +1,150 @@
+{
+	"$schema": "../scenario.schema.json",
+	"description": "Decisions, stats and achievements survive quitting; reopening resumes at the first undecided photo, from the start screen or the command line.",
+	"fixture": {
+		"files": [
+			{
+				"name": "R_1.JPG",
+				"kind": "jpeg",
+				"exif": {
+					"make": "Canon",
+					"model": "Canon EOS R5"
+				}
+			},
+			{
+				"name": "R_2.JPG",
+				"kind": "jpeg",
+				"exif": {
+					"make": "Canon",
+					"model": "Canon EOS R5"
+				}
+			},
+			{
+				"name": "R_3.JPG",
+				"kind": "jpeg",
+				"exif": {
+					"make": "Canon",
+					"model": "Canon EOS R5"
+				}
+			},
+			{
+				"name": "R_4.JPG",
+				"kind": "jpeg",
+				"exif": {
+					"make": "Canon",
+					"model": "Canon EOS R5"
+				}
+			},
+			{
+				"name": "R_5.JPG",
+				"kind": "jpeg",
+				"exif": {
+					"make": "Canon",
+					"model": "Canon EOS R5"
+				}
+			}
+		]
+	},
+	"steps": [
+		{
+			"open": true
+		},
+		{
+			"key": "ArrowUp"
+		},
+		{
+			"key": "ArrowRight"
+		},
+		{
+			"key": "ArrowLeft",
+			"expect": {
+				"decided": 3,
+				"current": "r_4"
+			}
+		},
+		{
+			"relaunch": true,
+			"expect": {
+				"screen": "start",
+				"text": ["Reopen photos"]
+			}
+		},
+		{
+			"open": true,
+			"expect": {
+				"cursor": 3,
+				"current": "r_4",
+				"decided": 3,
+				"hint": false,
+				"decisions": {
+					"r_1": "super",
+					"r_2": "hot",
+					"r_3": "not"
+				},
+				"unlocked": ["first-cull", "first-super"]
+			}
+		},
+		{
+			"key": "s",
+			"expect": {
+				"stats": true,
+				"text": ["Canon EOS R5", "67%"]
+			}
+		},
+		{
+			"key": "Escape"
+		},
+		{
+			"key": "Meta+3",
+			"label": "super filter",
+			"expect": {
+				"filter": "super",
+				"total": 1,
+				"current": "r_1"
+			}
+		},
+		{
+			"key": "Meta+4",
+			"label": "hot filter",
+			"expect": {
+				"filter": "hot",
+				"total": 1,
+				"current": "r_2"
+			}
+		},
+		{
+			"key": "ArrowLeft",
+			"label": "re-decide inside a filter",
+			"expect": {
+				"decisions": {
+					"r_2": "not"
+				},
+				"screen": "done"
+			}
+		},
+		{
+			"key": "Meta+4",
+			"label": "hot filter now empty",
+			"expect": {
+				"screen": "filtered-empty",
+				"text": ["Nothing in hot", "Show all"]
+			}
+		},
+		{
+			"key": "Meta+1",
+			"expect": {
+				"filter": "all",
+				"total": 5,
+				"cursor": 0
+			}
+		},
+		{
+			"relaunch": "folder",
+			"expect": {
+				"screen": "viewer",
+				"current": "r_4",
+				"decided": 3
+			}
+		}
+	]
+}

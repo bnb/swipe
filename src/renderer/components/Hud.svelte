@@ -1,0 +1,132 @@
+<script lang="ts">
+	import type { Culler } from '$lib/culler.svelte.ts';
+	import { filterLabel } from '$lib/format.ts';
+	import { own } from '../../shared/session.ts';
+
+	let { culler }: { culler: Culler } = $props();
+
+	/** How long the counters stay up after the last key, so a pause clears the screen. */
+	const visibleMs = 2500;
+
+	let active = $state(false);
+	let flourish = $state(0);
+
+	const decided = $derived(culler.list.filter((item) => own(culler.decisions, item.id)).length);
+	const progress = $derived(culler.list.length === 0 ? 0 : decided / culler.list.length);
+	const position = $derived(Math.min(culler.cursor + 1, culler.list.length));
+	const showHint = $derived(culler.settings?.hintSeen === false);
+	const counters = $derived(
+		[
+			culler.streak > 1 && `${culler.streak} in a row`,
+			culler.pace > 0 && `${Math.round(culler.pace)}/min`,
+			`${position} of ${culler.list.length}`
+		]
+			.filter(Boolean)
+			.join(' · ')
+	);
+
+	$effect(() => {
+		const supers = culler.supers;
+		if (supers === 0) return;
+		// Like the counters, the glow starts once the next photo is on screen.
+		let live = true;
+		culler.whenPainted(() => {
+			if (live) flourish = supers;
+		});
+		return () => {
+			live = false;
+		};
+	});
+
+	$effect(() => {
+		if (culler.lastActive === 0) return;
+		// Showing the counters waits for the next photo to be on screen: their first appearance
+		// costs a layer and fresh glyphs, which would otherwise land on that frame.
+		let live = true;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		culler.whenPainted(() => {
+			if (!live) return;
+			active = true;
+			timer = setTimeout(() => (active = false), visibleMs);
+		});
+		return () => {
+			live = false;
+			clearTimeout(timer);
+		};
+	});
+</script>
+
+{#key flourish}
+	{#if flourish > 0}
+		<div class="flourish pointer-events-none absolute inset-0" aria-hidden="true"></div>
+	{/if}
+{/key}
+
+{#if culler.filter !== 'all'}
+	<p
+		class="absolute top-3 left-1/2 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-xs whitespace-nowrap text-neutral-300"
+	>
+		{filterLabel[culler.filter]} · {position} of {culler.list.length}
+	</p>
+{/if}
+
+{#if showHint}
+	<p
+		class="absolute bottom-6 left-1/2 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-xs tracking-wide whitespace-nowrap text-neutral-300"
+	>
+		→ hot &nbsp; ← not &nbsp; ↑ super &nbsp; hold space for RAW &nbsp; i info &nbsp; z undo
+	</p>
+{/if}
+
+<p
+	class="counters absolute right-5 bottom-4 rounded-full bg-black/60 px-3 py-1 text-xs whitespace-nowrap text-neutral-300 tabular-nums"
+	class:active
+	aria-live="off"
+>
+	{counters}
+</p>
+
+<div
+	class="absolute inset-x-0 bottom-0 h-0.5 bg-white/5"
+	role="progressbar"
+	aria-label="Decided"
+	aria-valuemin={0}
+	aria-valuemax={culler.list.length}
+	aria-valuenow={decided}
+>
+	<div class="h-full origin-left bg-white/40" style:transform="scaleX({progress})"></div>
+</div>
+
+<style>
+	.counters {
+		opacity: 0;
+		transition: opacity 400ms ease-out;
+	}
+
+	.counters.active {
+		opacity: 1;
+		transition-duration: 100ms;
+	}
+
+	/* A gradient, not a blurred shadow: it draws in a fraction of the time on a full screen. */
+	.flourish {
+		background: radial-gradient(ellipse at center, transparent 55%, rgb(250 204 21 / 0.28) 100%);
+		will-change: opacity;
+		animation: flourish 600ms ease-out both;
+	}
+
+	@keyframes flourish {
+		from {
+			opacity: 1;
+		}
+		to {
+			opacity: 0;
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.flourish {
+			animation-duration: 1ms;
+		}
+	}
+</style>

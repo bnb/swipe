@@ -1,0 +1,125 @@
+{
+	"$schema": "../scenario.schema.json",
+	"description": "JPEG-only shots from five camera makes; stats break keep rate down by each.",
+	"fixture": {
+		"files": [
+			{
+				"name": "P_1000.JPG",
+				"kind": "jpeg",
+				"exif": {
+					"make": "Canon",
+					"model": "Canon EOS R6m2",
+					"lens": "RF35mm F1.8 MACRO IS STM",
+					"focalLength": 35,
+					"aperture": 1.8,
+					"iso": 800,
+					"shutter": "1/500"
+				}
+			},
+			{
+				"name": "P_1001.JPG",
+				"kind": "jpeg",
+				"exif": {
+					"make": "FUJIFILM",
+					"model": "X-T5",
+					"lens": "XF23mmF1.4 R LM WR",
+					"focalLength": 23,
+					"aperture": 2,
+					"iso": 200,
+					"shutter": "1/500"
+				}
+			},
+			{
+				"name": "P_1002.JPG",
+				"kind": "jpeg",
+				"exif": {
+					"make": "SONY",
+					"model": "ILCE-7M4",
+					"lens": "FE 85mm F1.8",
+					"focalLength": 85,
+					"aperture": 1.8,
+					"iso": 100,
+					"shutter": "1/500"
+				}
+			},
+			{
+				"name": "P_1003.JPG",
+				"kind": "jpeg",
+				"exif": {
+					"make": "NIKON CORPORATION",
+					"model": "NIKON Z 6",
+					"lens": "NIKKOR Z 24-70mm f/4 S",
+					"focalLength": 24,
+					"aperture": 4,
+					"iso": 3200,
+					"shutter": "1/500"
+				}
+			},
+			{
+				"name": "P_1004.JPG",
+				"kind": "jpeg",
+				"exif": {
+					"make": "LEICA CAMERA AG",
+					"model": "LEICA Q3",
+					"lens": "SUMMILUX 1:1.7/28 ASPH.",
+					"focalLength": 28,
+					"aperture": 1.7,
+					"iso": 400,
+					"shutter": "1/500"
+				}
+			}
+		]
+	},
+	"steps": [
+		{
+			"open": true,
+			"expect": {
+				"total": 5,
+				"variant": "jpeg"
+			}
+		},
+		{
+			"key": "ArrowRight"
+		},
+		{
+			"key": "ArrowLeft"
+		},
+		{
+			"key": "ArrowUp"
+		},
+		{
+			"key": "ArrowLeft"
+		},
+		{
+			"key": "ArrowRight",
+			"expect": {
+				"screen": "done",
+				"decided": 5
+			}
+		},
+		{
+			"key": "s",
+			"expect": {
+				"stats": true,
+				"text": [
+					"Canon EOS R6m2",
+					"FUJIFILM X-T5",
+					"SONY ILCE-7M4",
+					"NIKON Z 6",
+					"LEICA Q3",
+					"FE 85mm F1.8",
+					"24 mm",
+					"f/1.7",
+					"ISO 3200",
+					"60%"
+				]
+			}
+		},
+		{
+			"key": "Escape",
+			"expect": {
+				"stats": false
+			}
+		}
+	]
+}

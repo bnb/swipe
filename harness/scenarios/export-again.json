@@ -1,0 +1,51 @@
+{
+	"$schema": "../scenario.schema.json",
+	"description": "Export, change decisions, export again: sidecars follow every change, and photos named like object properties are ordinary photos.",
+	"fixture": {
+		"files": [
+			{ "name": "__proto__.jpg", "kind": "jpeg", "width": 600, "height": 400 },
+			{ "name": "A_1.jpg", "kind": "jpeg", "width": 600, "height": 400 },
+			{ "name": "A_2.jpg", "kind": "jpeg", "width": 600, "height": 400 },
+			{ "name": "constructor.jpg", "kind": "jpeg", "width": 600, "height": 400 }
+		]
+	},
+	"steps": [
+		{ "open": true, "expect": { "cursor": 0, "current": "__proto__", "decided": 0 } },
+		{ "key": "ArrowUp" },
+		{ "key": "ArrowRight" },
+		{ "key": "ArrowLeft" },
+		{ "key": "ArrowRight", "expect": { "screen": "done", "decided": 4 } },
+		{
+			"export": true,
+			"expect": {
+				"sidecars": { "A_1.xmp": 4, "A_2.xmp": -1, "__proto__.xmp": 5, "constructor.xmp": 4 }
+			}
+		},
+		{ "key": "z", "times": 2, "expect": { "current": "a_2", "decided": 2 } },
+		{
+			"export": true,
+			"label": "export after undo",
+			"expect": {
+				"sidecars": { "A_1.xmp": 4, "A_2.xmp": 0, "__proto__.xmp": 5, "constructor.xmp": 0 }
+			}
+		},
+		{ "key": "ArrowUp", "expect": { "current": "constructor" } },
+		{
+			"export": true,
+			"label": "export after deciding again",
+			"expect": {
+				"sidecars": { "A_1.xmp": 4, "A_2.xmp": 5, "__proto__.xmp": 5, "constructor.xmp": 0 }
+			}
+		},
+		{
+			"relaunch": true
+		},
+		{
+			"open": true,
+			"expect": {
+				"cursor": 3,
+				"decisions": { "__proto__": "super", "a_1": "hot", "a_2": "super", "constructor": null }
+			}
+		}
+	]
+}

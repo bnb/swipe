@@ -1,0 +1,61 @@
+import type { Meta, StoryObj } from '@storybook/svelte-vite';
+import { defaultMoveFolders } from '../../shared/move-plan.ts';
+import MoveDialog from './MoveDialog.svelte';
+
+const noop = () => undefined;
+
+const meta = {
+	title: 'Screens/MoveDialog',
+	component: MoveDialog,
+	args: {
+		folders: defaultMoveFolders,
+		canUndo: true,
+		onrename: noop,
+		onconfirm: noop,
+		onundo: noop,
+		onclose: noop,
+		state: {
+			step: 'plan',
+			preview: {
+				summary: {
+					super: { photos: 12, bytes: 410_000_000 },
+					hot: { photos: 86, bytes: 2_950_000_000 },
+					not: { photos: 301, bytes: 10_400_000_000 }
+				},
+				skipped: [{ name: 'DSC_0001', reason: 'Another photo named DSC_0001 is going to hot' }],
+				inPlace: 0,
+				undecided: 41
+			}
+		}
+	}
+} satisfies Meta<typeof MoveDialog>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+export const Plan: Story = {};
+
+export const Moving: Story = { args: { state: { step: 'moving', done: 143, total: 399 } } };
+
+export const Result: Story = {
+	args: {
+		state: {
+			step: 'result',
+			undo: false,
+			result: {
+				moved: 397,
+				skipped: [
+					{ name: 'DSC_0412', reason: 'hot/DSC_0412.NEF already exists' },
+					{ name: 'DSC_0420', reason: 'DSC_0420.ARW changed since the move was planned' }
+				],
+				folder: {
+					path: '/Volumes/Card',
+					items: [],
+					decisions: {},
+					exported: 397,
+					canUndoMove: true
+				}
+			}
+		}
+	}
+};

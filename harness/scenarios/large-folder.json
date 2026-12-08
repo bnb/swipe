@@ -1,0 +1,56 @@
+{
+	"$schema": "../scenario.schema.json",
+	"description": "Three thousand photos: the first shows before anything else is read, and the window keeps up.",
+	"fixture": {
+		"bulk": {
+			"count": 3000,
+			"pattern": "IMG_{n}.JPG"
+		}
+	},
+	"steps": [
+		{
+			"open": true,
+			"expect": {
+				"total": 3000,
+				"current": "img_0001",
+				"displayState": "ready",
+				"openWithinMs": 2000
+			}
+		},
+		{
+			"key": "ArrowRight",
+			"times": 30,
+			"delayMs": 120,
+			"label": "steady pace",
+			"expect": {
+				"cursor": 30,
+				"current": "img_0031"
+			}
+		},
+		{
+			"key": "ArrowRight",
+			"times": 150,
+			"label": "mash",
+			"expect": {
+				"cursor": 180,
+				"decided": 180
+			}
+		},
+		{
+			"key": "z",
+			"times": 5,
+			"expect": {
+				"cursor": 175
+			}
+		},
+		{
+			"key": "Meta+2",
+			"label": "undecided filter",
+			"expect": {
+				"filter": "undecided",
+				"total": 2825,
+				"current": "img_0176"
+			}
+		}
+	]
+}

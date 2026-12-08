@@ -1,0 +1,99 @@
+{
+	"$schema": "../scenario.schema.json",
+	"description": "Pairs whose names and extensions differ in case, next to RAW-only and JPEG-only photos.",
+	"fixture": {
+		"files": [
+			{
+				"name": "dsc_0010.Jpg",
+				"kind": "jpeg"
+			},
+			{
+				"name": "DSC_0010.NEF",
+				"kind": "raw"
+			},
+			{
+				"name": "IMG_0011.jpeg",
+				"kind": "jpeg"
+			},
+			{
+				"name": "img_0011.cr2",
+				"kind": "raw",
+				"exif": {
+					"make": "Canon",
+					"model": "Canon EOS R5"
+				}
+			},
+			{
+				"name": "A7_0012.ARW",
+				"kind": "raw",
+				"exif": {
+					"make": "SONY",
+					"model": "ILCE-7M4"
+				}
+			},
+			{
+				"name": "X_0013.JPG",
+				"kind": "jpeg"
+			}
+		]
+	},
+	"steps": [
+		{
+			"open": true,
+			"expect": {
+				"total": 4,
+				"current": "a7_0012",
+				"variant": "raw",
+				"displayState": "ready"
+			}
+		},
+		{
+			"key": "i",
+			"expect": {
+				"text": ["A7_0012.ARW", "SONY ILCE-7M4"]
+			}
+		},
+		{
+			"key": "ArrowRight",
+			"expect": {
+				"current": "dsc_0010",
+				"variant": "jpeg",
+				"text": ["dsc_0010.Jpg + DSC_0010.NEF"]
+			}
+		},
+		{
+			"hold": "Space",
+			"expect": {
+				"variant": "raw",
+				"displayState": "ready"
+			}
+		},
+		{
+			"release": "Space"
+		},
+		{
+			"key": "ArrowRight",
+			"expect": {
+				"current": "img_0011",
+				"text": ["IMG_0011.jpeg + img_0011.cr2"]
+			}
+		},
+		{
+			"key": "ArrowRight",
+			"expect": {
+				"current": "x_0013"
+			}
+		},
+		{
+			"hold": "Space",
+			"label": "hold Space on a JPEG without RAW",
+			"expect": {
+				"variant": "jpeg",
+				"displayState": "ready"
+			}
+		},
+		{
+			"release": "Space"
+		}
+	]
+}

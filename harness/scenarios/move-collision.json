@@ -1,0 +1,77 @@
+{
+	"$schema": "../scenario.schema.json",
+	"description": "A photo whose name is already taken in its decision folder stays where it is, whole; the rest move.",
+	"fixture": {
+		"files": [
+			{
+				"name": "DSC_0001.JPG",
+				"kind": "jpeg",
+				"width": 600,
+				"height": 400
+			},
+			{
+				"name": "DSC_0001.NEF",
+				"kind": "raw",
+				"width": 600,
+				"height": 400
+			},
+			{
+				"name": "DSC_0002.JPG",
+				"kind": "jpeg",
+				"width": 600,
+				"height": 400
+			},
+			{
+				"name": "DSC_0002.NEF",
+				"kind": "raw",
+				"width": 600,
+				"height": 400
+			},
+			{
+				"name": "hot/DSC_0002.NEF",
+				"kind": "raw",
+				"width": 300,
+				"height": 200,
+				"exif": {
+					"make": "Canon",
+					"model": "Canon EOS R5"
+				}
+			}
+		]
+	},
+	"steps": [
+		{
+			"open": true,
+			"expect": {
+				"total": 3
+			}
+		},
+		{
+			"key": "ArrowRight",
+			"label": "hot DSC_0001"
+		},
+		{
+			"key": "ArrowRight",
+			"label": "hot DSC_0002"
+		},
+		{
+			"move": true,
+			"expect": {
+				"text": ["Moved 1 photo", "hot/DSC_0002.NEF already exists"],
+				"files": {
+					"hot/DSC_0001.JPG": true,
+					"DSC_0002.JPG": true,
+					"DSC_0002.NEF": true,
+					"hot/DSC_0002.JPG": false
+				},
+				"decisions": {
+					"hot/dsc_0001": "hot",
+					"dsc_0002": "hot"
+				}
+			}
+		},
+		{
+			"key": "Escape"
+		}
+	]
+}

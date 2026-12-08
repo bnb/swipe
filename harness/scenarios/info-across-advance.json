@@ -1,0 +1,81 @@
+{
+	"$schema": "../scenario.schema.json",
+	"description": "The info overlay stays open and follows the cursor.",
+	"fixture": {
+		"files": [
+			{
+				"name": "I_1.JPG",
+				"kind": "jpeg",
+				"exif": {
+					"make": "NIKON CORPORATION",
+					"model": "NIKON Z 6",
+					"lens": "NIKKOR Z 50mm f/1.8 S",
+					"focalLength": 50,
+					"aperture": 1.8,
+					"shutter": "1/250",
+					"iso": 400,
+					"capturedAt": "2026:11:01 10:00:00"
+				}
+			},
+			{
+				"name": "I_2.JPG",
+				"kind": "jpeg",
+				"exif": {
+					"make": "FUJIFILM",
+					"model": "X-T5",
+					"iso": 200
+				}
+			},
+			{
+				"name": "I_2.RAF",
+				"kind": "raw",
+				"preview": false
+			},
+			{
+				"name": "I_3.JPG",
+				"kind": "jpeg"
+			}
+		]
+	},
+	"steps": [
+		{
+			"open": true
+		},
+		{
+			"key": "i",
+			"expect": {
+				"info": true,
+				"text": ["I_1.JPG", "NIKON Z 6"]
+			}
+		},
+		{
+			"key": "ArrowRight",
+			"expect": {
+				"info": true,
+				"text": ["I_2.JPG", "FUJIFILM X-T5", "ISO 200"],
+				"notText": ["NIKON Z 6"]
+			}
+		},
+		{
+			"key": "ArrowUp",
+			"expect": {
+				"info": true,
+				"text": ["I_3.JPG"],
+				"notText": ["X-T5"]
+			}
+		},
+		{
+			"key": "z",
+			"expect": {
+				"info": true,
+				"text": ["I_2.JPG", "Undecided"]
+			}
+		},
+		{
+			"key": "Escape",
+			"expect": {
+				"info": false
+			}
+		}
+	]
+}

@@ -1,0 +1,336 @@
+// The open folder: listing and watching it, deciding, exporting ratings, and moving photos into
+// decision folders. main.ts wires this to IPC; nothing here knows about windows.
+import { stat } from 'node:fs/promises';
+import { basename, join, resolve } from 'node:path';
+import { watch, type FSWatcher } from 'chokidar';
+import type { ExifTool } from 'exiftool-vendored';
+import { planMoves, validFolderName, type MovePlan } from '../shared/move-plan.ts';
+import { own } from '../shared/session.ts';
+import type {
+	DecisionRecord,
+	ExportResult,
+	FolderSnapshot,
+	Item,
+	MoveFolders,
+	MovePreview,
+	MoveResult,
+	Notice,
+	OpenResult
+} from '../shared/types.ts';
+import type { PreviewCache } from './cache.ts';
+import { exportRatings } from './export.ts';
+import { Folder, listFiles, listItems, packageExtensions, type FolderDeps } from './folder.ts';
+import { emit } from './log.ts';
+import { Journal, lastMove, recover, runBatch, undoBatch, type MoveOutcome } from './move.ts';
+import type { Store } from './store.ts';
+
+export interface ShootDeps {
+	store: Store;
+	exiftool: ExifTool;
+	cache: PreviewCache;
+	urls: Pick<FolderDeps, 'urlFor' | 'previewUrlFor'>;
+	/** Where move journals live. */
+	journals: string;
+	onChanged: (items: Item[]) => void;
+	onMoveProgress: (done: number, total: number) => void;
+	/** Harness only: a pause after each journal step, so a test can kill the app midway. */
+	moveStepDelayMs?: number;
+}
+
+const photos = (count: number) => `${count} photo${count === 1 ? '' : 's'}`;
+
+const reasonFor = (error: unknown) => {
+	const code = (error as NodeJS.ErrnoException).code;
+	if (code === 'ENOENT') return 'Folder not found';
+	if (code === 'EACCES' || code === 'EPERM') return 'No permission to read it';
+	return 'It could not be read';
+};
+
+export class Shoot {
+	readonly deps: ShootDeps;
+	folder: Folder | undefined;
+	#watcher: FSWatcher | undefined;
+	#rescan: ReturnType<typeof setTimeout> | undefined;
+	#moving = false;
+	#plan: { root: string; plan: MovePlan } | undefined;
+	#work: Promise<unknown> = Promise.resolve();
+	#notices: Notice[] = [];
+
+	constructor(deps: ShootDeps) {
+		this.deps = deps;
+	}
+
+	/** Finishes or rolls back moves a crash cut off. Call once at startup. */
+	async recover(): Promise<void> {
+		for (const { batch, forward, back } of await recover(this.deps.journals)) {
+			emit({
+				move: { action: 'recover', batch: batch.id, forward: forward.length, back: back.length }
+			});
+			const parts = [
+				forward.length > 0 && `finished moving ${photos(forward.length)}`,
+				back.length > 0 && `put ${photos(back.length)} back`
+			].filter(Boolean);
+			if (parts.length > 0)
+				this.#notices.push({ message: `A move was cut off: ${parts.join(' and ')}.` });
+		}
+	}
+
+	/** Notices since the last call. */
+	notices(): Notice[] {
+		return this.#notices.splice(0);
+	}
+
+	async open(path: string): Promise<OpenResult> {
+		const begin = performance.now();
+		const absolute = resolve(path);
+		try {
+			if (!(await stat(absolute)).isDirectory())
+				return { ok: false, path: absolute, reason: 'Not a folder' };
+			const items = await listItems(absolute);
+			await this.#close();
+			this.folder = new Folder(absolute, items, { ...this.deps, ...this.deps.urls });
+			await this.#replayMoves(absolute);
+			await this.deps.store.updateFolder(absolute, (saved) => {
+				saved.itemCount = items.length;
+			});
+			await this.deps.store.saveSettings({ lastFolder: absolute });
+			this.#watch(absolute);
+			const snapshot = await this.#snapshot(this.folder);
+			emit({
+				folder: {
+					action: 'open',
+					items: items.length,
+					pairs: items.filter((item) => item.jpeg && item.raw).length,
+					decided: Object.keys(snapshot.decisions).length,
+					setAside: snapshot.setAside,
+					ms: Math.round(performance.now() - begin)
+				}
+			});
+			return { ok: true, folder: snapshot };
+		} catch (error) {
+			emit({ folder: { action: 'open', ms: Math.round(performance.now() - begin) } }, error);
+			return { ok: false, path: absolute, reason: reasonFor(error) };
+		}
+	}
+
+	current(path: string): Folder {
+		if (this.folder?.path !== path) throw new Error(`${path} is not the open folder`);
+		return this.folder;
+	}
+
+	async #snapshot(folder: Folder): Promise<FolderSnapshot> {
+		const data = await this.deps.store.folder(folder.path);
+		return {
+			path: folder.path,
+			items: folder.items,
+			// A copy: the store keeps changing its own as decisions and moves come in.
+			decisions: { ...data.decisions },
+			exported: Object.keys(data.exported).length,
+			canUndoMove: (await lastMove(this.deps.journals, folder.path)) !== undefined,
+			setAside: data.setAside !== undefined
+		};
+	}
+
+	decide(path: string, id: string, record: Omit<DecisionRecord, 'meta'> | null): Promise<unknown> {
+		const folder = this.current(path);
+		const full = record && folder.meta(id).then((meta) => ({ ...record, meta }));
+		return this.deps.store.setDecision(path, id, full);
+	}
+
+	/** Runs one export or move at a time, so quitting can wait for whichever is under way. */
+	#serial<T>(work: () => Promise<T>): Promise<T> {
+		const run = this.#work.then(work);
+		this.#work = run.catch(() => undefined);
+		return run;
+	}
+
+	/** Resolves once no export or move is running. */
+	idle(): Promise<unknown> {
+		return this.#work;
+	}
+
+	exportRatings(path: string): Promise<ExportResult> {
+		return this.#serial(() => this.#export(path));
+	}
+
+	async #export(path: string): Promise<ExportResult> {
+		const begin = performance.now();
+		const folder = this.current(path);
+		// Decisions still waiting on metadata land first, so the last key press before export counts.
+		await this.deps.store.flush();
+		const data = await this.deps.store.folder(path);
+		const result = await exportRatings(this.deps.exiftool, path, folder.items, data);
+		await this.deps.store.updateFolder(path, () => undefined);
+		emit({
+			export: { ...result, failed: result.failed.length, ms: Math.round(performance.now() - begin) }
+		});
+		return result;
+	}
+
+	/** Plans a move without touching anything, and keeps the plan for `move`. */
+	async previewMove(path: string, folders: MoveFolders): Promise<MovePreview> {
+		const folder = this.current(path);
+		const invalid = Object.values(folders).find((name) => !validFolderName(name));
+		if (invalid !== undefined) throw new Error(`"${invalid}" can't be a folder name`);
+		await this.deps.store.flush();
+		await this.deps.store.saveSettings({ moveFolders: folders });
+		const data = await this.deps.store.folder(path);
+		const info = new Map<string, { bytes: number; mtimeMs: number }>();
+		for (const file of await listFiles(path)) {
+			try {
+				const found = await stat(join(path, file));
+				info.set(file, { bytes: found.size, mtimeMs: found.mtimeMs });
+			} catch {
+				// Gone since the listing; the move will find it missing and leave its photo be.
+			}
+		}
+		const plan = planMoves(folder.items, data.decisions, folders, (file) => info.get(file));
+		this.#plan = { root: path, plan };
+		const { summary, skipped, inPlace, undecided } = plan;
+		return { summary, skipped, inPlace, undecided };
+	}
+
+	/** Writes the ratings, then moves the photos of the last preview. */
+	move(path: string): Promise<MoveResult> {
+		return this.#serial(async () => {
+			const pending = this.#plan;
+			if (pending?.root !== path) throw new Error('Nothing planned for this folder');
+			this.#plan = undefined;
+			return this.#run(
+				path,
+				'move',
+				async () => {
+					await this.#export(path);
+					const journal = await Journal.create(this.deps.journals, {
+						kind: 'move',
+						root: path,
+						moves: pending.plan.moves
+					});
+					return runBatch(journal, this.#runOptions());
+				},
+				pending.plan.skipped
+			);
+		});
+	}
+
+	undoMove(path: string): Promise<MoveResult> {
+		return this.#serial(async () => {
+			const last = await lastMove(this.deps.journals, path);
+			if (!last) throw new Error('No move to undo');
+			return this.#run(
+				path,
+				'undo',
+				() => undoBatch(this.deps.journals, last, this.#runOptions()),
+				[]
+			);
+		});
+	}
+
+	#runOptions() {
+		return { onProgress: this.deps.onMoveProgress, stepDelayMs: this.deps.moveStepDelayMs };
+	}
+
+	async #run(
+		path: string,
+		action: 'move' | 'undo',
+		batch: () => Promise<MoveOutcome>,
+		planned: { name: string; reason: string }[]
+	): Promise<MoveResult> {
+		const begin = performance.now();
+		this.#moving = true;
+		try {
+			const outcome = await batch();
+			await this.deps.store.rekey(path, outcome.moved);
+			await this.#relist(path);
+			const skipped = [...planned, ...outcome.collisions, ...outcome.changed, ...outcome.failed];
+			emit({
+				move: {
+					action,
+					batch: outcome.batch,
+					moved: outcome.moved.length,
+					collisions: outcome.collisions.length,
+					changed: outcome.changed.length,
+					failed: outcome.failed.length,
+					ms: Math.round(performance.now() - begin)
+				}
+			});
+			return {
+				moved: outcome.moved.length,
+				skipped,
+				folder: await this.#snapshot(this.current(path))
+			};
+		} finally {
+			this.#moving = false;
+		}
+	}
+
+	/**
+	 * Applies every finished move and undo under this folder to its saved decisions, oldest
+	 * first. Re-keying is idempotent, so this repairs decisions a crash kept from following
+	 * their photos, and does nothing otherwise.
+	 */
+	async #replayMoves(root: string): Promise<void> {
+		for (const { journal, events } of await Journal.load(this.deps.journals)) {
+			if (journal.batch.root !== root) continue;
+			const done = journal.batch.moves.filter((_, index) =>
+				events.some((event) => 'move' in event && event.move === index && 'done' in event)
+			);
+			const data = await this.deps.store.folder(root);
+			const pending = done.filter(
+				(move) => own(data.decisions, move.id) && !own(data.decisions, move.newId)
+			);
+			if (pending.length > 0) await this.deps.store.rekey(root, pending);
+		}
+	}
+
+	#watch(root: string): void {
+		this.#watcher = watch(root, {
+			ignoreInitial: true,
+			followSymlinks: true,
+			// Wait for a copy into the folder to finish before reading it.
+			awaitWriteFinish: { stabilityThreshold: 300, pollInterval: 100 },
+			ignored: (path) => {
+				const name = basename(path);
+				return path !== root && (name.startsWith('.') || packageExtensions.test(name));
+			}
+		});
+		const changed = () => {
+			// The app's own moves relist when they finish; their file events aren't news.
+			if (this.#moving) return;
+			clearTimeout(this.#rescan);
+			this.#rescan = setTimeout(() => void this.#relist(root, true), 250);
+		};
+		for (const event of ['add', 'unlink', 'addDir', 'unlinkDir'] as const)
+			this.#watcher.on(event, changed);
+		this.#watcher.on('error', (error) => emit({ watch: { root } }, error));
+	}
+
+	async #relist(root: string, notify = false): Promise<void> {
+		const folder = this.folder;
+		// A move under way relists once it's done; a listing taken halfway would be wrong.
+		if (folder?.path !== root || (notify && this.#moving)) return;
+		const items = await listItems(root).catch(() => undefined);
+		if (!items || this.folder !== folder) return;
+		const same = JSON.stringify(items) === JSON.stringify(folder.items);
+		if (same) return;
+		folder.setItems(items);
+		await this.deps.store.updateFolder(root, (saved) => {
+			saved.itemCount = items.length;
+		});
+		if (notify) {
+			emit({ watch: { root, items: items.length } });
+			this.deps.onChanged(items);
+		}
+	}
+
+	async #close(): Promise<void> {
+		clearTimeout(this.#rescan);
+		await this.#watcher?.close();
+		this.#watcher = undefined;
+	}
+
+	async close(): Promise<void> {
+		await this.idle();
+		await this.#close();
+	}
+}

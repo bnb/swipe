@@ -1,0 +1,54 @@
+{
+	"$schema": "../scenario.schema.json",
+	"description": "Keys pressed faster than photos decode, then undo past the start.",
+	"fixture": {
+		"bulk": {
+			"count": 60,
+			"pattern": "DSC_{n}.JPG"
+		}
+	},
+	"steps": [
+		{
+			"open": true
+		},
+		{
+			"key": "ArrowRight",
+			"times": 40,
+			"label": "mash hot",
+			"expect": {
+				"lastPaintMs": 250
+			}
+		},
+		{
+			"key": "ArrowUp",
+			"times": 10,
+			"label": "mash super"
+		},
+		{
+			"key": "ArrowLeft",
+			"times": 20,
+			"label": "mash past the end",
+			"expect": {
+				"screen": "done",
+				"decided": 60
+			}
+		},
+		{
+			"key": "z",
+			"times": 70,
+			"label": "undo past the start",
+			"expect": {
+				"screen": "viewer",
+				"cursor": 0,
+				"decided": 0,
+				"current": "dsc_0001"
+			}
+		},
+		{
+			"key": "Backspace",
+			"expect": {
+				"cursor": 0
+			}
+		}
+	]
+}

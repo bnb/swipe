@@ -1,0 +1,107 @@
+{
+	"$schema": "../scenario.schema.json",
+	"description": "Photos added to or deleted from the open folder in Finder show up and go away without reopening it; the photo on screen stays put.",
+	"fixture": {
+		"files": [
+			{
+				"name": "W_0002.JPG",
+				"kind": "jpeg",
+				"width": 600,
+				"height": 400
+			},
+			{
+				"name": "W_0004.JPG",
+				"kind": "jpeg",
+				"width": 600,
+				"height": 400
+			},
+			{
+				"name": "W_0006.JPG",
+				"kind": "jpeg",
+				"width": 600,
+				"height": 400
+			}
+		]
+	},
+	"steps": [
+		{
+			"open": true,
+			"expect": {
+				"total": 3
+			}
+		},
+		{
+			"key": "ArrowRight",
+			"expect": {
+				"current": "w_0004"
+			}
+		},
+		{
+			"addFiles": [
+				{
+					"name": "W_0001.JPG",
+					"kind": "jpeg",
+					"width": 600,
+					"height": 400
+				},
+				{
+					"name": "W_0005.JPG",
+					"kind": "jpeg",
+					"width": 600,
+					"height": 400
+				},
+				{
+					"name": "W_0005.NEF",
+					"kind": "raw",
+					"width": 600,
+					"height": 400
+				}
+			],
+			"expect": {
+				"total": 5,
+				"current": "w_0004",
+				"displayState": "ready"
+			}
+		},
+		{
+			"key": "ArrowRight",
+			"expect": {
+				"current": "w_0005",
+				"variant": "jpeg"
+			}
+		},
+		{
+			"hold": "Space",
+			"expect": {
+				"variant": "raw",
+				"displayState": "ready"
+			}
+		},
+		{
+			"release": "Space"
+		},
+		{
+			"removeFiles": ["W_0006.JPG"],
+			"expect": {
+				"total": 4,
+				"current": "w_0005"
+			}
+		},
+		{
+			"removeFiles": ["W_0005.JPG", "W_0005.NEF"],
+			"label": "the photo on screen is deleted",
+			"expect": {
+				"total": 3
+			}
+		},
+		{
+			"key": "s",
+			"expect": {
+				"text": ["Decided"]
+			}
+		},
+		{
+			"key": "Escape"
+		}
+	]
+}

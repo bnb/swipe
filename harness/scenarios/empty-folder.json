@@ -1,0 +1,41 @@
+{
+	"$schema": "../scenario.schema.json",
+	"description": "A folder with no photos in it, only other files.",
+	"fixture": {
+		"files": [
+			{
+				"name": "notes.txt",
+				"kind": "text"
+			},
+			{
+				"name": "IMG_0001.HEIC",
+				"kind": "text"
+			}
+		]
+	},
+	"steps": [
+		{
+			"open": true,
+			"expect": {
+				"screen": "empty",
+				"text": ["No photos in photos", "Open another folder"]
+			}
+		},
+		{
+			"key": "ArrowRight",
+			"expect": {
+				"screen": "empty"
+			}
+		},
+		{
+			"key": "s",
+			"expect": {
+				"stats": true,
+				"text": ["Decide on a few photos"]
+			}
+		},
+		{
+			"key": "Escape"
+		}
+	]
+}

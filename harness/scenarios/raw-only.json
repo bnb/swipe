@@ -1,0 +1,75 @@
+{
+	"$schema": "../scenario.schema.json",
+	"description": "A card shot RAW-only from several cameras: each shows its embedded preview.",
+	"fixture": {
+		"files": [
+			{
+				"name": "_DSC1001.ARW",
+				"kind": "raw",
+				"exif": {
+					"make": "SONY",
+					"model": "ILCE-7M4",
+					"iso": 100
+				}
+			},
+			{
+				"name": "DSCF2002.DNG",
+				"kind": "raw",
+				"exif": {
+					"make": "FUJIFILM",
+					"model": "X100VI"
+				}
+			},
+			{
+				"name": "Z6_3003.NEF",
+				"kind": "raw",
+				"exif": {
+					"make": "NIKON CORPORATION",
+					"model": "NIKON Z 6",
+					"orientation": 6
+				},
+				"width": 2400,
+				"height": 1600
+			}
+		]
+	},
+	"steps": [
+		{
+			"open": true,
+			"expect": {
+				"total": 3,
+				"variant": "raw",
+				"displayState": "ready"
+			}
+		},
+		{
+			"key": "ArrowUp",
+			"expect": {
+				"current": "dscf2002",
+				"variant": "raw"
+			}
+		},
+		{
+			"key": "ArrowRight",
+			"label": "portrait RAW",
+			"expect": {
+				"current": "z6_3003",
+				"variant": "raw",
+				"displayState": "ready"
+			}
+		},
+		{
+			"key": "i",
+			"expect": {
+				"text": ["NIKON Z 6", "1600 × 2400"]
+			}
+		},
+		{
+			"key": "ArrowLeft",
+			"expect": {
+				"screen": "done",
+				"text": ["All done", "2 kept of 3 decided."]
+			}
+		}
+	]
+}

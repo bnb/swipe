@@ -1,0 +1,64 @@
+{
+	"$schema": "../scenario.schema.json",
+	"description": "A folder the app may not write to: nothing moves, nothing is lost, and the result says why.",
+	"fixture": {
+		"files": [
+			{
+				"name": "DSC_0001.JPG",
+				"kind": "jpeg",
+				"width": 600,
+				"height": 400
+			},
+			{
+				"name": "DSC_0001.NEF",
+				"kind": "raw",
+				"width": 600,
+				"height": 400
+			},
+			{
+				"name": "DSC_0002.JPG",
+				"kind": "jpeg",
+				"width": 600,
+				"height": 400
+			},
+			{
+				"name": "DSC_0002.NEF",
+				"kind": "raw",
+				"width": 600,
+				"height": 400
+			}
+		]
+	},
+	"steps": [
+		{
+			"open": true
+		},
+		{
+			"key": "ArrowUp"
+		},
+		{
+			"key": "ArrowLeft"
+		},
+		{
+			"readOnly": true
+		},
+		{
+			"move": true,
+			"expect": {
+				"text": ["Moved 0 photos", "2 photos stayed put"],
+				"files": {
+					"DSC_0001.JPG": true,
+					"DSC_0002.NEF": true,
+					"super": false
+				},
+				"decided": 2
+			}
+		},
+		{
+			"key": "Escape"
+		},
+		{
+			"readOnly": false
+		}
+	]
+}

@@ -1,0 +1,22 @@
+{
+	"$schema": "../scenario.schema.json",
+	"description": "Opening a folder that is gone shows an error with a way out.",
+	"fixture": {
+		"files": []
+	},
+	"steps": [
+		{
+			"open": "missing",
+			"expect": {
+				"screen": "error",
+				"text": ["Can't open missing", "Folder not found", "Open another folder"]
+			}
+		},
+		{
+			"key": "ArrowRight",
+			"expect": {
+				"screen": "error"
+			}
+		}
+	]
+}

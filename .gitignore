@@ -1,0 +1,13 @@
+node_modules/
+.vite/
+out/
+coverage/
+storybook-static/
+test-results/
+playwright-report/
+harness/reports/
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store

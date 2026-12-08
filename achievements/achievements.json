@@ -1,0 +1,101 @@
+{
+	"$schema": "./schema.json",
+	"achievements": [
+		{
+			"id": "first-cull",
+			"title": "First cull",
+			"description": "Make your first decision.",
+			"when": [
+				{
+					"metric": "totalCulls",
+					"atLeast": 1
+				}
+			]
+		},
+		{
+			"id": "first-super",
+			"title": "Super",
+			"description": "Mark a photo super.",
+			"when": [
+				{
+					"metric": "totalSupers",
+					"atLeast": 1
+				}
+			]
+		},
+		{
+			"id": "hundred",
+			"title": "Hundred",
+			"description": "Cull 100 photos.",
+			"when": [
+				{
+					"metric": "totalCulls",
+					"atLeast": 100
+				}
+			]
+		},
+		{
+			"id": "thousand",
+			"title": "Thousand",
+			"description": "Cull 1,000 photos.",
+			"when": [
+				{
+					"metric": "totalCulls",
+					"atLeast": 1000
+				}
+			]
+		},
+		{
+			"id": "ten-thousand",
+			"title": "Ten thousand",
+			"description": "Cull 10,000 photos.",
+			"when": [
+				{
+					"metric": "totalCulls",
+					"atLeast": 10000
+				}
+			]
+		},
+		{
+			"id": "folder-done",
+			"title": "Clean slate",
+			"description": "Decide on every photo in a folder.",
+			"when": [
+				{
+					"metric": "foldersFinished",
+					"atLeast": 1
+				}
+			]
+		},
+		{
+			"id": "quick-hands",
+			"title": "Quick hands",
+			"description": "Cull 40 a minute across 50 photos in one sitting.",
+			"when": [
+				{
+					"metric": "sessionCulls",
+					"atLeast": 50
+				},
+				{
+					"metric": "sessionPace",
+					"atLeast": 40
+				}
+			]
+		},
+		{
+			"id": "decisive",
+			"title": "Decisive",
+			"description": "Cull 100 in one sitting with almost no undos.",
+			"when": [
+				{
+					"metric": "sessionCulls",
+					"atLeast": 100
+				},
+				{
+					"metric": "sessionUndoRate",
+					"atMost": 0.02
+				}
+			]
+		}
+	]
+}

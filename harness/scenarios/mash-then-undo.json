@@ -1,0 +1,25 @@
+{
+	"$schema": "../scenario.schema.json",
+	"description": "Decide faster than metadata is read, then undo it all: the undos stick after a restart.",
+	"fixture": {
+		"bulk": {
+			"count": 40,
+			"pattern": "DSC_{n}.JPG",
+			"width": 6000,
+			"height": 4000,
+			"raw": "NEF"
+		}
+	},
+	"steps": [
+		{ "open": true },
+		{
+			"key": "ArrowRight",
+			"times": 40,
+			"label": "mash hot",
+			"expect": { "screen": "done", "decided": 40 }
+		},
+		{ "key": "z", "times": 40, "label": "undo it all", "expect": { "cursor": 0, "decided": 0 } },
+		{ "relaunch": true },
+		{ "open": true, "expect": { "cursor": 0, "decided": 0 } }
+	]
+}

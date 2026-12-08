@@ -1,0 +1,81 @@
+{
+	"$schema": "../scenario.schema.json",
+	"description": "super lives on another disk: photos are copied, checked byte for byte, then removed; undo brings them back.",
+	"fixture": {
+		"files": [
+			{
+				"name": "DSC_0001.JPG",
+				"kind": "jpeg",
+				"width": 600,
+				"height": 400
+			},
+			{
+				"name": "DSC_0001.NEF",
+				"kind": "raw",
+				"width": 600,
+				"height": 400
+			},
+			{
+				"name": "DSC_0002.JPG",
+				"kind": "jpeg",
+				"width": 600,
+				"height": 400
+			},
+			{
+				"name": "DSC_0002.NEF",
+				"kind": "raw",
+				"width": 600,
+				"height": 400
+			}
+		]
+	},
+	"steps": [
+		{
+			"otherVolume": "super"
+		},
+		{
+			"open": true,
+			"expect": {
+				"total": 2
+			}
+		},
+		{
+			"key": "ArrowUp"
+		},
+		{
+			"key": "ArrowUp"
+		},
+		{
+			"move": true,
+			"expect": {
+				"text": ["Moved 2 photos"],
+				"files": {
+					"super/DSC_0001.NEF": true,
+					"super/DSC_0002.JPG": true,
+					"DSC_0001.NEF": false
+				},
+				"decisions": {
+					"super/dsc_0001": "super"
+				}
+			}
+		},
+		{
+			"undoMove": true,
+			"expect": {
+				"text": ["Put back 2 photos"],
+				"files": {
+					"DSC_0001.NEF": true,
+					"DSC_0002.JPG": true,
+					"super/DSC_0001.NEF": false
+				},
+				"decisions": {
+					"dsc_0001": "super",
+					"dsc_0002": "super"
+				}
+			}
+		},
+		{
+			"key": "Escape"
+		}
+	]
+}
