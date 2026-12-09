@@ -408,6 +408,28 @@ describe('undoBatch', () => {
 		expect(await lastMove(journals, root)).toBeUndefined();
 	});
 
+	it('should move card subfolders under the decision folder and clear them all on undo', async () => {
+		// Arrange
+		await files({ 'DCIM/100A/DSC_1.JPG': 'a', 'DCIM/101A/DSC_1.JPG': 'b' });
+		const before = await hashes();
+
+		// Act
+		const outcome = await move({ 'dcim/100a/dsc_1': 'hot', 'dcim/101a/dsc_1': 'hot' });
+		const moved = await hashes();
+		await undoBatch(journals, (await lastMove(journals, root))!);
+
+		// Assert
+		expect(outcome.moved).toHaveLength(2);
+		expect(moved.hash).toEqual(
+			renamed(before, {
+				'DCIM/100A/DSC_1.JPG': 'hot/DCIM/100A/DSC_1.JPG',
+				'DCIM/101A/DSC_1.JPG': 'hot/DCIM/101A/DSC_1.JPG'
+			}).hash
+		);
+		expect(await hashes()).toEqual(before);
+		expect(await readdir(root)).toEqual(['DCIM']);
+	});
+
 	it('should keep a decision folder that holds something else after the undo', async () => {
 		// Arrange
 		await files({ 'DSC_1.JPG': 'a', 'hot/notes.txt': 'mine' });

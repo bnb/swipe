@@ -22,7 +22,9 @@ const meta = {
 					hot: { photos: 86, bytes: 2_950_000_000 },
 					not: { photos: 301, bytes: 10_400_000_000 }
 				},
-				skipped: [{ name: 'DSC_0001', reason: 'Another photo named DSC_0001 is going to hot' }],
+				skipped: [
+					{ name: 'DSC_0001', reason: 'Another photo with this name is going to hot/DCIM/100MSDCF' }
+				],
 				inPlace: 0,
 				undecided: 41
 			}

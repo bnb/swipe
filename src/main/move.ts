@@ -419,9 +419,16 @@ export async function undoBatch(
 		moves: reverse
 	});
 	const outcome = await runBatch(journal, options);
-	// Folders the move made and the undo emptied go too; rmdir refuses any that still hold a file.
-	const folders = new Set(reverse.flatMap((move) => move.files.map((file) => dirname(file.from))));
-	for (const folder of folders) {
+	// Folders the move made and the undo emptied go too, deepest first, up to the decision folder;
+	// rmdir refuses any that still hold a file.
+	const folders = new Set<string>();
+	for (const move of reverse) {
+		for (const file of move.files) {
+			for (let folder = dirname(file.from); folder !== '.'; folder = dirname(folder))
+				folders.add(folder);
+		}
+	}
+	for (const folder of [...folders].toSorted((a, b) => b.length - a.length)) {
 		try {
 			await rmdir(join(last.journal.batch.root, folder));
 		} catch {

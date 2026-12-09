@@ -56,8 +56,9 @@ const baseOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
 /**
  * What moving decided photos into their decision's folder would do. Each photo moves whole:
- * JPEG, RAW and sidecars, including the .xmp the move writes first. Undecided photos and ones
- * already in place stay. Two photos that would land on the same name (folders on macOS ignore
+ * JPEG, RAW and sidecars, including the .xmp the move writes first. Its subfolders come along
+ * under the decision folder. Undecided photos and ones already in place stay. Two photos that
+ * would land on the same name (folders on macOS ignore
  * case) can't both move, so the later one is skipped. Files already sitting at a target are
  * found when the move runs, which never overwrites.
  */
@@ -79,6 +80,7 @@ export function planMoves(
 		undecided: 0
 	};
 	const taken = new Set<string>();
+	const decisionFolders = new Set(Object.values(folders));
 	for (const item of items) {
 		const decision = own(decisions, item.id)?.decision;
 		if (!decision) {
@@ -87,10 +89,15 @@ export function planMoves(
 		}
 		const primary = item.jpeg ?? item.raw ?? item.name;
 		const target = folders[decision];
-		if (dirOf(primary) === target) {
+		// A photo keeps its subfolders under the decision folder, so same-named photos from two
+		// card folders both move. One already in a decision folder swaps only that first part.
+		const [first, ...rest] = dirOf(primary).split('/');
+		if (first === target) {
 			plan.inPlace++;
 			continue;
 		}
+		const sub = decisionFolders.has(first) ? rest.join('/') : dirOf(primary);
+		const into = sub ? `${target}/${sub}` : target;
 		// One entry per file, ignoring case like macOS folders do: an existing DSC_1.XMP is the
 		// sidecar export writes as DSC_1.xmp, and listing it twice would collide with itself.
 		const byName = new Map<string, string>();
@@ -100,7 +107,7 @@ export function planMoves(
 		}
 		const written = sidecarName(item).toLowerCase();
 		const files = [...byName].map(([lower, from]): PlannedFile => {
-			const file: PlannedFile = { from, to: `${target}/${baseOf(from)}` };
+			const file: PlannedFile = { from, to: `${into}/${baseOf(from)}` };
 			// The move rewrites this sidecar with the ratings just before it runs, so its size and time
 			// are expected to change.
 			const known = lower === written ? undefined : info(from);
@@ -117,14 +124,14 @@ export function planMoves(
 		if (targets.some((to) => taken.has(to))) {
 			plan.skipped.push({
 				name: item.name,
-				reason: `Another photo named ${item.name} is going to ${target}`
+				reason: `Another photo with this name is going to ${into}`
 			});
 			continue;
 		}
 		for (const to of targets) taken.add(to);
 		plan.moves.push({
 			id: item.id,
-			newId: `${target}/${item.name}`.toLowerCase(),
+			newId: `${into}/${item.name}`.toLowerCase(),
 			name: item.name,
 			decision,
 			files

@@ -69,35 +69,58 @@ describe('planMoves', () => {
 		expect(plan.moves[0].newId).toBe('not/a');
 	});
 
-	it('should flatten card subfolders into the decision folder', () => {
+	it('should keep card subfolders under the decision folder, so same names from two folders both move', () => {
 		// Act
 		const plan = planMoves(
-			[pair('DCIM/100MSDCF/DSC_1')],
-			decisions({ 'dcim/100msdcf/dsc_1': 'hot' }),
+			[pair('DCIM/100MSDCF/DSC_1'), pair('DCIM/101MSDCF/DSC_1'), pair('not/DCIM/102MSDCF/DSC_1')],
+			decisions({
+				'dcim/100msdcf/dsc_1': 'hot',
+				'dcim/101msdcf/dsc_1': 'hot',
+				'not/dcim/102msdcf/dsc_1': 'hot'
+			}),
 			defaultMoveFolders,
 			sizes
 		);
 
 		// Assert
-		expect(plan.moves[0].files[0].to).toBe('hot/DSC_1.JPG');
+		expect(plan.moves.map((move) => [move.files[0].to, move.newId])).toEqual([
+			['hot/DCIM/100MSDCF/DSC_1.JPG', 'hot/dcim/100msdcf/dsc_1'],
+			['hot/DCIM/101MSDCF/DSC_1.JPG', 'hot/dcim/101msdcf/dsc_1'],
+			['hot/DCIM/102MSDCF/DSC_1.JPG', 'hot/dcim/102msdcf/dsc_1']
+		]);
+		expect(plan.skipped).toEqual([]);
+	});
+
+	it('should count a photo anywhere under its decision folder as in place', () => {
+		// Act
+		const plan = planMoves(
+			[pair('hot/DCIM/100MSDCF/DSC_1')],
+			decisions({ 'hot/dcim/100msdcf/dsc_1': 'hot' }),
+			defaultMoveFolders,
+			sizes
+		);
+
+		// Assert
+		expect(plan.moves).toEqual([]);
+		expect(plan.inPlace).toBe(1);
 	});
 
 	it('should skip a second photo headed for the same name, ignoring case', () => {
-		// Arrange
-		const items = [pair('card1/DSC_1'), pair('card2/dsc_1')];
+		// Arrange: both were moved before, into different decision folders, and are now both hot.
+		const items = [pair('not/DSC_1'), pair('super/dsc_1')];
 
 		// Act
 		const plan = planMoves(
 			items,
-			decisions({ 'card1/dsc_1': 'hot', 'card2/dsc_1': 'hot' }),
+			decisions({ 'not/dsc_1': 'hot', 'super/dsc_1': 'hot' }),
 			defaultMoveFolders,
 			sizes
 		);
 
 		// Assert
-		expect(plan.moves.map((move) => move.id)).toEqual(['card1/dsc_1']);
+		expect(plan.moves.map((move) => move.id)).toEqual(['not/dsc_1']);
 		expect(plan.skipped).toEqual([
-			{ name: 'dsc_1', reason: 'Another photo named dsc_1 is going to hot' }
+			{ name: 'dsc_1', reason: 'Another photo with this name is going to hot' }
 		]);
 	});
 

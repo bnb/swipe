@@ -71,7 +71,7 @@
 			{#if state.preview.skipped.length > 0}
 				<ul class="max-h-28 overflow-y-auto text-sm text-neutral-300">
 					{#each state.preview.skipped as skipped, index (index)}
-						<li>{skipped.reason}</li>
+						<li><span class="text-neutral-100">{skipped.name}</span>: {skipped.reason}</li>
 					{/each}
 				</ul>
 			{/if}

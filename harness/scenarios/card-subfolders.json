@@ -31,9 +31,15 @@
 				"kind": "text"
 			},
 			{
+				"name": ".originals/linked.JPG",
+				"kind": "jpeg",
+				"width": 600,
+				"height": 400
+			},
+			{
 				"name": "linked.JPG",
 				"kind": "symlink",
-				"target": "DCIM/101MSDCF/DSC_0001.JPG"
+				"target": ".originals/linked.JPG"
 			}
 		]
 	},
@@ -83,7 +89,15 @@
 		{
 			"move": true,
 			"expect": {
-				"text": ["Moved 2 photos", "Another photo named DSC_0001 is going to hot"]
+				"text": ["Moved 3 photos"],
+				"notText": ["Another photo"],
+				"files": {
+					"hot/DCIM/100MSDCF/DSC_0001.JPG": true,
+					"hot/DCIM/100MSDCF/DSC_0001.ARW": true,
+					"hot/DCIM/101MSDCF/DSC_0001.JPG": true,
+					"not/linked.JPG": true,
+					"hot/DSC_0001.JPG": false
+				}
 			}
 		},
 		{

@@ -1,6 +1,6 @@
 {
 	"$schema": "../scenario.schema.json",
-	"description": "Card folders with the same file name, all headed for one folder: the dry run lists each photo that can't move.",
+	"description": "Card folders with the same file name, all hot: each keeps its card folder under hot, so all three move.",
 	"fixture": {
 		"files": [
 			{
@@ -42,7 +42,22 @@
 			"key": "Meta+Shift+m",
 			"label": "dry run",
 			"expect": {
-				"text": ["Move 1 photo", "Another photo named DSC_0001 is going to hot"]
+				"text": ["Move 3 photos"],
+				"notText": ["Another photo"]
+			}
+		},
+		{
+			"key": "Escape"
+		},
+		{
+			"move": true,
+			"expect": {
+				"text": ["Moved 3 photos"],
+				"files": {
+					"hot/DCIM/100A/DSC_0001.JPG": true,
+					"hot/DCIM/101A/DSC_0001.JPG": true,
+					"hot/DCIM/102A/DSC_0001.JPG": true
+				}
 			}
 		},
 		{
