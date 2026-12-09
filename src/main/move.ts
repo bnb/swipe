@@ -14,6 +14,7 @@ import {
 	readFile,
 	readlink,
 	realpath,
+	rename,
 	rm,
 	rmdir,
 	stat,
@@ -25,6 +26,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import writeFileAtomic from 'write-file-atomic';
 import type { PlannedMove } from '../shared/move-plan.ts';
 import { confined } from './confine.ts';
+import { listFiles } from './folder.ts';
 import { emit } from './log.ts';
 
 export interface MoveBatch {
@@ -199,6 +201,7 @@ export async function runBatch(journal: Journal, options: RunOptions = {}): Prom
 	const outcome: MoveOutcome = { batch: id, moved: [], collisions: [], changed: [], failed: [] };
 	const at = (path: string) => join(root, path);
 	const rootReal = await realpath(root);
+	const links = await linksIn(root);
 
 	for (const [index, move] of moves.entries()) {
 		const skip = async (kind: 'collision' | 'changed' | 'failed', reason: string) => {
@@ -270,6 +273,7 @@ export async function runBatch(journal: Journal, options: RunOptions = {}): Prom
 		}
 		await journal.write({ move: index, commit: true });
 		await pause();
+		await repoint(links, root, move);
 		for (const file of move.files) {
 			if (await sameFile(at(file.from), at(file.to))) await unlink(at(file.from));
 		}
@@ -279,6 +283,46 @@ export async function runBatch(journal: Journal, options: RunOptions = {}): Prom
 	}
 	await journal.write({ finished: true });
 	return outcome;
+}
+
+/** Every symlinked file in the folder, with the real path of the file it reaches. */
+async function linksIn(root: string): Promise<Map<string, string>> {
+	const links = new Map<string, string>();
+	for (const file of await listFiles(root)) {
+		const path = join(root, file);
+		if (!(await lstat(path)).isSymbolicLink()) continue;
+		// listFiles only lists a link whose file it could reach.
+		links.set(path, await realpath(path));
+	}
+	return links;
+}
+
+/**
+ * Points every link in the folder that reached one of a committed photo's files at the file's new
+ * place, before the old one goes, so moving a photo never leaves another one dangling. A link the
+ * batch moves is tracked to its new place, whichever of the two moves first.
+ */
+async function repoint(links: Map<string, string>, root: string, move: PlannedMove): Promise<void> {
+	for (const file of move.files) {
+		const from = join(root, file.from);
+		const to = join(root, file.to);
+		const reaches = links.get(from);
+		if (reaches !== undefined) {
+			links.delete(from);
+			links.set(to, reaches);
+			continue;
+		}
+		const real = await realpath(from).catch(() => undefined);
+		for (const [linkPath, target] of links) {
+			if (target !== real) continue;
+			const old = await readlink(linkPath);
+			// Swapped in with a rename, so the link is never missing; a relative one stays relative.
+			const temp = `${linkPath}.${randomUUID().slice(0, 8)}`;
+			await symlink(isAbsolute(old) ? to : relative(dirname(linkPath), to), temp);
+			await rename(temp, linkPath);
+			links.set(linkPath, await realpath(to));
+		}
+	}
 }
 
 /**

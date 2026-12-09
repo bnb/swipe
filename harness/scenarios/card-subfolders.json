@@ -1,6 +1,6 @@
 {
 	"$schema": "../scenario.schema.json",
-	"description": "A memory card layout with DCIM subfolders, a symlinked photo and a symlink loop: every photo shows once.",
+	"description": "A memory card layout with DCIM subfolders, a symlinked photo and a symlink loop: every photo shows once, and the link still reaches its photo after both move.",
 	"fixture": {
 		"files": [
 			{
@@ -31,15 +31,9 @@
 				"kind": "text"
 			},
 			{
-				"name": ".originals/linked.JPG",
-				"kind": "jpeg",
-				"width": 600,
-				"height": 400
-			},
-			{
 				"name": "linked.JPG",
 				"kind": "symlink",
-				"target": ".originals/linked.JPG"
+				"target": "DCIM/101MSDCF/DSC_0001.JPG"
 			}
 		]
 	},

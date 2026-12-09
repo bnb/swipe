@@ -336,6 +336,40 @@ describe('runBatch', () => {
 		expect(await readFile(join(root, 'DCIM/LINK.JPG'), 'utf8')).toBe('pixels');
 	});
 
+	it('should repoint a link to a photo that moved, and back on undo', async () => {
+		// Arrange: link.JPG reaches a photo in a card folder, and only that photo moves.
+		await files({ 'DCIM/real.JPG': 'pixels' });
+		await symlink('DCIM/real.JPG', join(root, 'link.JPG'));
+
+		// Act
+		const outcome = await move({ 'dcim/real': 'hot' });
+		const moved = await readlink(join(root, 'link.JPG'));
+		await undoBatch(journals, (await lastMove(journals, root))!);
+
+		// Assert
+		expect(outcome.moved).toHaveLength(1);
+		expect(moved).toBe('hot/DCIM/real.JPG');
+		expect(await readlink(join(root, 'link.JPG'))).toBe('DCIM/real.JPG');
+		expect(await readFile(join(root, 'link.JPG'), 'utf8')).toBe('pixels');
+	});
+
+	it('should keep links working when they move in the same batch as their photo, in either order', async () => {
+		// Arrange: A sorts before the photo it reaches, and z after it.
+		await files({ 'DCIM/real.JPG': 'pixels' });
+		await symlink('DCIM/real.JPG', join(root, 'A.JPG'));
+		await symlink(join(root, 'DCIM/real.JPG'), join(root, 'z.JPG'));
+
+		// Act
+		const outcome = await move({ a: 'not', 'dcim/real': 'hot', z: 'super' });
+
+		// Assert
+		expect(outcome.moved).toHaveLength(3);
+		expect(await readlink(join(root, 'not/A.JPG'))).toBe('../hot/DCIM/real.JPG');
+		expect(await readlink(join(root, 'super/z.JPG'))).toBe(join(root, 'hot/DCIM/real.JPG'));
+		expect(await readFile(join(root, 'not/A.JPG'), 'utf8')).toBe('pixels');
+		expect(await readFile(join(root, 'super/z.JPG'), 'utf8')).toBe('pixels');
+	});
+
 	it('should take AppleDouble files along, replacing the empty ones the system made on the way', async () => {
 		// Arrange: a card from a Mac. On exFAT, macOS writes ._DSC_1.JPG itself as the copy lands.
 		await files({
