@@ -78,6 +78,21 @@ export const budgets = {
 		what: 'export, per sidecar (30 s for 45,000)'
 	},
 	exportMainLagMs: { limit: 16, enforce: false, what: 'main event-loop delay during export, max' },
+	previewsBeyondWindow: {
+		limit: 0,
+		enforce: true,
+		what: 'RAW previews extracted beyond the photos shown and the RAW window, cold'
+	},
+	previewIndexLoadMs: {
+		limit: 20,
+		enforce: true,
+		what: 'preview cache with 50,000 previews, open to first preview served'
+	},
+	movedPreviewsExtracted: {
+		limit: 0,
+		enforce: true,
+		what: 'RAW previews extracted again after the folder moved, warm'
+	},
 	movePlanMsPerPhoto: {
 		limit: 2000 / 50_000,
 		enforce: false,

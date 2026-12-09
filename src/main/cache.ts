@@ -1,31 +1,48 @@
-import { createHash } from 'node:crypto';
-import { mkdir, readdir, rename, rm, stat, utimes } from 'node:fs/promises';
+import { access, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { emit } from './log.ts';
 
-interface Entry {
-	bytes: number;
-	usedAt: number;
+/** What identifies a source file's contents: which file it is, and its size and mtime. */
+export type Identity = { dev: number; ino: number; size: number; mtimeMs: number };
+
+interface Saved {
+	version: 1;
+	/** Least recently used first. */
+	keys: string[];
+	bytes: number[];
 }
 
+const indexFile = 'index.json';
+/** How long the index waits after a change before it's written, so a burst writes it once. */
+const saveDelayMs = 1000;
+
 /**
- * Extracted RAW previews on disk, keyed by source path, size and mtime so an edited or
- * replaced file never shows a stale preview. Least recently used files go first once the
- * cache passes its byte limit; use time lives in each file's mtime, so it survives restarts.
+ * Extracted RAW previews on disk, keyed by the source file's device, inode, size and mtime, so
+ * an edited or replaced file never shows a stale preview and a moved one keeps its preview.
+ * One index file lists the previews in least recently used order, so opening the cache reads
+ * one file instead of statting each preview. Past the byte limit the least recently used go.
  */
 export class PreviewCache {
-	#index: Promise<Map<string, Entry>> | undefined;
+	/** Each preview's bytes; the Map's insertion order is use order, oldest first. */
+	#index: Promise<Map<string, number>> | undefined;
+	#total = 0;
 	#pending = new Map<string, Promise<string>>();
+	#saveTimer: NodeJS.Timeout | undefined;
+	#saving: Promise<void> = Promise.resolve();
+	#sweeping: Promise<void> = Promise.resolve();
 
 	readonly dir: string;
 	readonly maxBytes: number;
+	readonly #tmp: string;
 
 	constructor(dir: string, maxBytes: number) {
 		this.dir = dir;
 		this.maxBytes = maxBytes;
+		this.#tmp = join(dir, 'tmp');
 	}
 
-	static key(path: string, bytes: number, mtimeMs: number): string {
-		return createHash('sha1').update(`${path}\0${bytes}\0${mtimeMs}`).digest('hex');
+	static key({ dev, ino, size, mtimeMs }: Identity): string {
+		return [dev, ino, size, Math.round(mtimeMs * 1000)].map((n) => n.toString(36)).join('_');
 	}
 
 	/** Path of the cached file for `key`, creating it with `write(tempPath)` on a miss. */
@@ -37,22 +54,38 @@ export class PreviewCache {
 		return result;
 	}
 
+	/** Loads the index if nothing has yet, and returns how many previews it holds. */
+	async load(): Promise<number> {
+		return (await this.#load()).size;
+	}
+
+	/** Writes the index now if a change is waiting, and waits for the sweep, as on quit. */
+	async flush(): Promise<void> {
+		if (this.#saveTimer) {
+			clearTimeout(this.#saveTimer);
+			this.#saveTimer = undefined;
+			this.#save();
+		}
+		await Promise.all([this.#saving, this.#sweeping]);
+	}
+
 	async #ensure(key: string, write: (tempPath: string) => Promise<void>): Promise<string> {
 		const index = await this.#load();
-		const file = `${key}.jpg`;
-		const path = join(this.dir, file);
-		const now = Date.now();
-		const hit = index.get(file);
-		if (hit) {
+		const path = join(this.dir, `${key}.jpg`);
+		const bytes = index.get(key);
+		if (bytes !== undefined) {
 			try {
-				await utimes(path, now / 1000, now / 1000);
-				hit.usedAt = now;
+				await access(path);
+				index.delete(key);
+				index.set(key, bytes);
+				this.#changed();
 				return path;
 			} catch {
 				// Deleted behind the cache's back: extract it again below.
+				this.#forget(index, key);
 			}
 		}
-		const temp = join(this.dir, `${key}.${process.pid}.tmp`);
+		const temp = join(this.#tmp, `${key}.tmp`);
 		try {
 			await write(temp);
 			await rename(temp, path);
@@ -60,41 +93,97 @@ export class PreviewCache {
 			await rm(temp, { force: true });
 			throw error;
 		}
-		index.set(file, { bytes: (await stat(path)).size, usedAt: now });
-		await this.#evict(index, file);
+		const size = (await stat(path)).size;
+		this.#forget(index, key);
+		index.set(key, size);
+		this.#total += size;
+		await this.#evict(index, key);
+		this.#changed();
 		return path;
 	}
 
-	#load(): Promise<Map<string, Entry>> {
+	#load(): Promise<Map<string, number>> {
 		this.#index ??= (async () => {
-			await mkdir(this.dir, { recursive: true });
-			const index = new Map<string, Entry>();
-			for (const file of await readdir(this.dir)) {
-				const path = join(this.dir, file);
-				// Leftovers from a crash mid-write are never valid previews.
-				if (!file.endsWith('.jpg')) {
-					await rm(path, { force: true });
-					continue;
+			const started = performance.now();
+			// Temp files are leftovers from a crash mid-write, never valid previews.
+			await rm(this.#tmp, { recursive: true, force: true });
+			await mkdir(this.#tmp, { recursive: true });
+			const index = new Map<string, number>();
+			// A missing or unreadable index starts the cache empty; the sweep clears its files.
+			const saved = await readFile(join(this.dir, indexFile), 'utf8')
+				.then((text) => JSON.parse(text) as Saved)
+				.catch(() => undefined);
+			if (saved?.version === 1) {
+				for (let i = 0; i < saved.keys.length; i++) {
+					index.set(saved.keys[i], saved.bytes[i]);
+					this.#total += saved.bytes[i];
 				}
-				const info = await stat(path);
-				index.set(file, { bytes: info.size, usedAt: info.mtimeMs });
 			}
+			emit({
+				previewCache: { entries: index.size, loadMs: Math.round(performance.now() - started) }
+			});
+			this.#sweeping = this.#sweep(index);
 			return index;
 		})();
 		return this.#index;
 	}
 
-	async #evict(index: Map<string, Entry>, keep: string): Promise<void> {
-		let total = 0;
-		for (const entry of index.values()) total += entry.bytes;
-		if (total <= this.maxBytes) return;
-		const oldestFirst = [...index].toSorted(([, a], [, b]) => a.usedAt - b.usedAt);
-		for (const [file, entry] of oldestFirst) {
-			if (total <= this.maxBytes) break;
-			if (file === keep) continue;
-			await rm(join(this.dir, file), { force: true });
-			index.delete(file);
-			total -= entry.bytes;
+	/**
+	 * Deletes previews the index doesn't list, left by a crash before the index was written, or
+	 * by an older cache layout. Runs after the index is ready, so nothing waits on the listing.
+	 */
+	async #sweep(index: Map<string, number>): Promise<void> {
+		const files = await readdir(this.dir).catch(() => []);
+		const orphans = files.filter((file) => {
+			if (file === indexFile || file === 'tmp') return false;
+			const key = file.replace(/\.jpg$/, '');
+			return !index.has(key) && !this.#pending.has(key);
+		});
+		await Promise.all(orphans.map((file) => rm(join(this.dir, file), { force: true })));
+		if (orphans.length > 0) emit({ previewCache: { swept: orphans.length } });
+	}
+
+	#forget(index: Map<string, number>, key: string): void {
+		this.#total -= index.get(key) ?? 0;
+		index.delete(key);
+	}
+
+	async #evict(index: Map<string, number>, keep: string): Promise<void> {
+		const gone: string[] = [];
+		for (const [key, bytes] of index) {
+			if (this.#total <= this.maxBytes) break;
+			if (key === keep) continue;
+			gone.push(key);
+			this.#total -= bytes;
+		}
+		for (const key of gone) index.delete(key);
+		await Promise.all(gone.map((key) => rm(join(this.dir, `${key}.jpg`), { force: true })));
+	}
+
+	#changed(): void {
+		clearTimeout(this.#saveTimer);
+		this.#saveTimer = setTimeout(() => {
+			this.#saveTimer = undefined;
+			this.#save();
+		}, saveDelayMs);
+		this.#saveTimer.unref();
+	}
+
+	/** Writes the index after any write already under way. */
+	#save(): void {
+		this.#saving = this.#saving.then(() => this.#write());
+	}
+
+	/** Writes the index atomically: a crash leaves the old one or the new one, never half. */
+	async #write(): Promise<void> {
+		const index = await this.#load();
+		const saved: Saved = { version: 1, keys: [...index.keys()], bytes: [...index.values()] };
+		const temp = join(this.#tmp, indexFile);
+		try {
+			await writeFile(temp, JSON.stringify(saved));
+			await rename(temp, join(this.dir, indexFile));
+		} catch (error) {
+			emit({ previewCache: { save: 'failed' } }, error);
 		}
 	}
 }

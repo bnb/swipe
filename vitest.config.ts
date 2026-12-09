@@ -24,9 +24,9 @@ export default defineConfig({
 				'src/shared/harness.ts',
 				'**/*.spec.ts'
 			],
-			// Just under the lowest of repeated runs (99.77, 97.05, 99.56, 100); the watcher tests reach a
-			// few branches only when file events arrive in a given order.
-			thresholds: { statements: 99.7, branches: 97, functions: 99.5, lines: 99.9 }
+			// Just under the lowest of four runs (99.86, 97.98, 99.72, 100). The watcher tests reach a few
+			// branches only when file events arrive in a given order, so watch for a run that dips.
+			thresholds: { statements: 99.8, branches: 97.9, functions: 99.7, lines: 99.9 }
 		}
 	}
 });

@@ -5,12 +5,15 @@
 import { execFileSync } from 'node:child_process';
 import { constants } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { cp, mkdir, readdir, realpath, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { cp, mkdir, mkdtemp, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { Decision, DecisionRecord } from '../src/shared/types.ts';
+import { PreviewCache } from '../src/main/cache.ts';
 import { listFiles } from '../src/main/index/list.ts';
 import { pairFiles } from '../src/shared/pairing.ts';
+import { defaultPrefetch } from '../src/shared/prefetch.ts';
 import { cloneFile } from '../test/fixtures/clone.ts';
 import type { CardLayout } from '../test/fixtures/generate.ts';
 import { checkBudgets, failures, percentile, type Measured } from './budgets.ts';
@@ -294,10 +297,6 @@ async function measure(
 			into.rendererGrowthMB = after.rendererMB - settled.rendererMB;
 			into.watchMs = await probe.watchMs(folder);
 			into.watchMainLagMs = await probe.mainLag();
-			run.previewCache = await readdir(join(userData, 'previews')).then(
-				(files) => files.length,
-				() => 0
-			);
 		} else {
 			Object.assign(into, {
 				firstPaintDecidedMs: opened.firstPaintMs,
@@ -323,6 +322,44 @@ async function measure(
 	}
 }
 
+/** RAW previews in a preview cache folder. */
+const previewCount = (dir: string) =>
+	readdir(dir).then(
+		(files) => files.filter((file) => file.endsWith('.jpg')).length,
+		() => 0
+	);
+
+/**
+ * How long a preview cache holding 50,000 previews takes to open and serve one, the median of
+ * five fresh opens. Filled through `ensure`, so it measures whatever the cache keeps on disk.
+ */
+async function indexLoadMs(): Promise<number> {
+	const dir = await mkdtemp(join(tmpdir(), 'swipe-perf-cache-'));
+	try {
+		const filling = new PreviewCache(dir, 2 * 1024 ** 3);
+		const keys = Array.from({ length: 50_000 }, (_, index) => `preview-${index}`);
+		for (let from = 0; from < keys.length; from += 256) {
+			await Promise.all(
+				keys
+					.slice(from, from + 256)
+					.map((key) => filling.ensure(key, (temp) => writeFile(temp, 'jpeg')))
+			);
+		}
+		await filling.flush();
+		const times: number[] = [];
+		for (let run = 0; run < 5; run++) {
+			const cache = new PreviewCache(dir, 2 * 1024 ** 3);
+			const started = performance.now();
+			await cache.ensure(keys[0], () => Promise.reject(new Error('should be cached')));
+			times.push(performance.now() - started);
+			await cache.flush();
+		}
+		return times.toSorted((a, b) => a - b)[2];
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+}
+
 const format = (value: number | undefined) =>
 	value === undefined
 		? ''
@@ -344,24 +381,36 @@ export async function perf(argv: string[]): Promise<void> {
 	await mkdir(reportDir, { recursive: true });
 	const byLayout: Record<string, Measured> = {};
 	const raw: Record<string, object[]> = {};
+	const previewIndexLoadMs = await indexLoadMs();
 	for (const layout of chosen) {
 		const started = Date.now();
 		const { base, photos } = await prepareRun(`perf-${layout}`, {
 			card: { count, layout, sources: values.sources }
 		});
 		try {
-			const folder = await realpath(photos);
-			const measured: Measured = {};
+			let folder = await realpath(photos);
+			const measured: Measured = { previewIndexLoadMs };
 			raw[layout] = [];
 			await measure('cold', folder, join(base, 'cold'), measured, raw[layout]);
-			// The warm run starts from a clone of the cold run's previews; JPEG-only makes none.
+			// 400 decisions, plus the window ahead of the last: RAW-only wants every picture there.
+			const window = layout === 'raw' ? defaultPrefetch.ahead : defaultPrefetch.rawAhead;
+			const coldPreviews = await previewCount(join(base, 'cold', 'previews'));
+			measured.previewsBeyondWindow = Math.max(0, coldPreviews - (400 + 1 + window));
+			// The warm run starts from a clone of the cold run's previews, on the folder moved within
+			// its volume, so every preview it needs should already be there. JPEG-only makes none.
 			if (layout !== 'jpeg') {
 				await mkdir(join(base, 'warm'));
 				await cp(join(base, 'cold', 'previews'), join(base, 'warm', 'previews'), {
 					recursive: true,
 					mode: constants.COPYFILE_FICLONE
 				});
+				const moved = join(dirname(folder), 'moved');
+				await rename(folder, moved);
+				folder = moved;
+				const warmPreviews = () => previewCount(join(base, 'warm', 'previews'));
+				const before = await warmPreviews();
 				await measure('warm', folder, join(base, 'warm'), measured, raw[layout]);
+				measured.movedPreviewsExtracted = (await warmPreviews()) - before;
 			}
 			await rm(join(base, 'cold'), { recursive: true, force: true });
 			await measure('decided', folder, join(base, 'decided'), measured, raw[layout]);

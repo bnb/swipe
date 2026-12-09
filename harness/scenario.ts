@@ -313,9 +313,17 @@ export async function runScenario(
 			for (const violation of checkpoint.violations)
 				if (violation.invariant === 'paint-budget')
 					slowPaints.push({ step: index + 1, ...violation });
-			const stepFailures = step.expect
+			let stepFailures = step.expect
 				? await check(step.expect, session, checkpoint.state, photos, opened, checkpoint.paints)
 				: [];
+			// Some changes land a moment after their key, like stats waiting on the store's last write,
+			// so an expectation gets two seconds to come true.
+			const deadline = performance.now() + 2000;
+			while (step.expect && stepFailures.length > 0 && performance.now() < deadline) {
+				await session.page.waitForTimeout(50);
+				const state = await session.state();
+				stepFailures = await check(step.expect, session, state, photos, opened, checkpoint.paints);
+			}
 			const touchesFiles = ['move', 'undoMove', 'killDuringMove', 'relaunch'].some(
 				(key) => key in step
 			);
