@@ -131,10 +131,14 @@ export class Shoot {
 		};
 	}
 
-	decide(path: string, id: string, record: Omit<DecisionRecord, 'meta'> | null): Promise<unknown> {
+	/**
+	 * Records a decision, and resolves once it's on disk, so the window can take back one that
+	 * never gets there.
+	 */
+	decide(path: string, id: string, record: Omit<DecisionRecord, 'meta'> | null): Promise<void> {
 		const folder = this.current(path);
 		const full = record && folder.meta(id).then((meta) => ({ ...record, meta }));
-		return this.deps.store.setDecision(path, id, full);
+		return this.deps.store.setDecision(path, id, full).then(() => this.deps.store.saved(path));
 	}
 
 	/** Runs one export or move at a time, so quitting can wait for whichever is under way. */

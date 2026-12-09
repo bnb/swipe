@@ -131,6 +131,23 @@ describe('Store.setDecision', () => {
 		expect((await store.folder('/p')).decisions).toEqual({});
 	});
 
+	it('should say when a decision reached the disk, and when it could not', async () => {
+		// Arrange: one store can write; the other's folders folder is taken by a file.
+		const good = open();
+		await writeFile(join(dir, 'blocked'), '');
+		const blocked = new Store(join(dir, 'blocked'), (error) => errors.push(error), 5);
+
+		// Act
+		await good.setDecision('/p', 'dsc_1', record('hot'));
+		await blocked.setDecision('/p', 'dsc_1', record('hot'));
+
+		// Assert
+		await expect(good.saved('/p')).resolves.toBeUndefined();
+		expect((await open().folder('/p')).decisions).toHaveProperty('dsc_1');
+		await expect(blocked.saved('/p')).rejects.toThrow(/ENOTDIR|EEXIST/);
+		expect(errors).not.toHaveLength(0);
+	});
+
 	it('should keep applying decisions after one fails', async () => {
 		// Arrange
 		const store = open();

@@ -4,6 +4,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants, createReadStream } from 'node:fs';
 import {
+	access,
 	copyFile,
 	link,
 	lstat,
@@ -13,16 +14,21 @@ import {
 	readFile,
 	readlink,
 	realpath,
+	rename,
+	rm,
 	rmdir,
 	stat,
+	statfs,
 	symlink,
 	unlink,
 	utimes
 } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import writeFileAtomic from 'write-file-atomic';
 import type { PlannedMove } from '../shared/move-plan.ts';
 import { confined } from './confine.ts';
+import { listFiles } from './folder.ts';
+import { emit } from './log.ts';
 
 export interface MoveBatch {
 	id: string;
@@ -35,6 +41,7 @@ export interface MoveBatch {
 }
 
 type JournalEvent =
+	| { move: number; placing: number }
 	| { move: number; placed: number; how: 'link' | 'copy' | 'symlink' }
 	| { move: number; commit: true }
 	| { move: number; done: true }
@@ -53,12 +60,37 @@ export interface MoveOutcome {
 export interface MoveFs {
 	link: (from: string, to: string) => Promise<void>;
 	copyFile: (from: string, to: string, mode: number) => Promise<void>;
+	/** The real statfs unless a test stands in a volume of another kind. */
+	statfs?: (path: string) => Promise<{ type: number }>;
 }
 
 const defaultFs: MoveFs = { link, copyFile };
 
+/**
+ * Linux's magic numbers for FAT and exFAT volumes, which refuse hard links with EPERM, the same
+ * error a locked file gives. Only on these is EPERM a reason to copy instead.
+ */
+const fatVolumes = new Set([0x4d44, 0x2011bab0]);
+
 const errorCode = (error: unknown) => (error as NodeJS.ErrnoException).code;
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** What the move dialog says for a file that couldn't move. The raw error, paths and all, is logged. */
+const reasons = new Map([
+	['EACCES', 'No permission to move it'],
+	['EPERM', 'No permission to move it'],
+	['EROFS', 'The disk is read-only'],
+	['ENOSPC', 'The disk is full'],
+	['EDQUOT', 'The disk is full'],
+	['EXDEV', "Couldn't move it to the other disk"],
+	['EEXIST', 'Something with that name is already there'],
+	['ENOTDIR', 'A file is in the way of its folder'],
+	['ENOENT', 'A file went missing'],
+	['ENAMETOOLONG', 'The name is too long'],
+	['EBUSY', 'A file is in use'],
+	['EIO', "The disk couldn't be read"],
+	['EMISMATCH', "The copy didn't match the original"]
+]);
+const reasonFor = (error: unknown) => reasons.get(errorCode(error) ?? '') ?? "Couldn't move it";
 
 async function hash(path: string): Promise<string> {
 	const digest = createHash('sha256');
@@ -115,12 +147,19 @@ export class Journal {
 			files
 				.filter((file) => file.endsWith('.json'))
 				.map(async (file) => {
-					const batch = JSON.parse(await readFile(join(dir, file), 'utf8')) as MoveBatch;
+					let batch: MoveBatch;
+					try {
+						batch = JSON.parse(await readFile(join(dir, file), 'utf8')) as MoveBatch;
+					} catch (error) {
+						// One unreadable plan must not stop recovery, undo and every folder from opening.
+						emit({ move: { action: 'load', journal: file } }, error);
+						return [];
+					}
 					const journal = new Journal(dir, batch);
-					return { journal, events: await journal.events() };
+					return [{ journal, events: await journal.events() }];
 				})
 		);
-		return loaded.toSorted((a, b) => a.journal.batch.id.localeCompare(b.journal.batch.id));
+		return loaded.flat().toSorted((a, b) => a.journal.batch.id.localeCompare(b.journal.batch.id));
 	}
 
 	async events(): Promise<JournalEvent[]> {
@@ -171,6 +210,7 @@ export async function runBatch(journal: Journal, options: RunOptions = {}): Prom
 	const outcome: MoveOutcome = { batch: id, moved: [], collisions: [], changed: [], failed: [] };
 	const at = (path: string) => join(root, path);
 	const rootReal = await realpath(root);
+	const links = await linksIn(root);
 
 	for (const [index, move] of moves.entries()) {
 		const skip = async (kind: 'collision' | 'changed' | 'failed', reason: string) => {
@@ -193,6 +233,13 @@ export async function runBatch(journal: Journal, options: RunOptions = {}): Prom
 			await skip('changed', changed);
 			continue;
 		}
+		// On exFAT, macOS writes a photo's AppleDouble file itself as the photo lands. So whether one is
+		// there is settled before anything is placed, and one that turns up after is replaced.
+		const appleDoubles = new Set<string>();
+		for (const file of move.files) {
+			if (basename(file.to).startsWith('._') && !(await lstat(at(file.to)).catch(() => undefined)))
+				appleDoubles.add(file.to);
+		}
 		const placed: string[] = [];
 		let problem: { kind: 'collision' | 'failed'; reason: string } | undefined;
 		for (const [fileIndex, file] of move.files.entries()) {
@@ -200,16 +247,27 @@ export async function runBatch(journal: Journal, options: RunOptions = {}): Prom
 			// Sidecars are optional; a photo file that vanished is caught by the check above.
 			if (!exists) continue;
 			try {
+				// A source its folder won't let go of would leave the photo in two places.
+				await access(dirname(at(file.from)), constants.W_OK);
 				await mkdir(dirname(at(file.to)), { recursive: true });
+				// Checked before the intent is logged, so recovery knows a target it finds was ours.
+				if (appleDoubles.has(file.to)) await rm(at(file.to), { force: true });
+				else if (await lstat(at(file.to)).catch(() => undefined)) {
+					problem = {
+						kind: 'collision',
+						reason: `There's already a ${basename(file.to)} in ${dirname(file.to)}`
+					};
+					break;
+				}
+				await journal.write({ move: index, placing: fileIndex });
 				const how = await place(fs, at(file.from), at(file.to));
 				placed.push(file.to);
 				await journal.write({ move: index, placed: fileIndex, how });
 				await pause();
 			} catch (error) {
-				problem =
-					errorCode(error) === 'EEXIST'
-						? { kind: 'collision', reason: `${file.to} already exists` }
-						: { kind: 'failed', reason: message(error) };
+				emit({ move: { action: 'place', batch: id, from: file.from, to: file.to } }, error);
+				const kind = errorCode(error) === 'EEXIST' ? 'collision' : 'failed';
+				problem = { kind, reason: reasonFor(error) };
 				break;
 			}
 		}
@@ -224,6 +282,7 @@ export async function runBatch(journal: Journal, options: RunOptions = {}): Prom
 		}
 		await journal.write({ move: index, commit: true });
 		await pause();
+		await repoint(links, root, move);
 		for (const file of move.files) {
 			if (await sameFile(at(file.from), at(file.to))) await unlink(at(file.from));
 		}
@@ -233,6 +292,46 @@ export async function runBatch(journal: Journal, options: RunOptions = {}): Prom
 	}
 	await journal.write({ finished: true });
 	return outcome;
+}
+
+/** Every symlinked file in the folder, with the real path of the file it reaches. */
+async function linksIn(root: string): Promise<Map<string, string>> {
+	const links = new Map<string, string>();
+	for (const file of await listFiles(root)) {
+		const path = join(root, file);
+		if (!(await lstat(path)).isSymbolicLink()) continue;
+		// listFiles only lists a link whose file it could reach.
+		links.set(path, await realpath(path));
+	}
+	return links;
+}
+
+/**
+ * Points every link in the folder that reached one of a committed photo's files at the file's new
+ * place, before the old one goes, so moving a photo never leaves another one dangling. A link the
+ * batch moves is tracked to its new place, whichever of the two moves first.
+ */
+async function repoint(links: Map<string, string>, root: string, move: PlannedMove): Promise<void> {
+	for (const file of move.files) {
+		const from = join(root, file.from);
+		const to = join(root, file.to);
+		const reaches = links.get(from);
+		if (reaches !== undefined) {
+			links.delete(from);
+			links.set(to, reaches);
+			continue;
+		}
+		const real = await realpath(from).catch(() => undefined);
+		for (const [linkPath, target] of links) {
+			if (target !== real) continue;
+			const old = await readlink(linkPath);
+			// Swapped in with a rename, so the link is never missing; a relative one stays relative.
+			const temp = `${linkPath}.${randomUUID().slice(0, 8)}`;
+			await symlink(isAbsolute(old) ? to : relative(dirname(linkPath), to), temp);
+			await rename(temp, linkPath);
+			links.set(linkPath, await realpath(to));
+		}
+	}
 }
 
 /**
@@ -273,17 +372,32 @@ async function changedFile(root: string, move: PlannedMove): Promise<string | un
 /** Puts a file at `to` without ever replacing what's there. */
 async function place(fs: MoveFs, from: string, to: string): Promise<'link' | 'copy' | 'symlink'> {
 	if ((await lstat(from)).isSymbolicLink()) {
-		// Moving a symlink moves the link, pointing at the same file from its new place.
-		await symlink(resolve(dirname(from), await readlink(from)), to);
+		// Moving a symlink moves the link, pointing at the same file from its new place. A relative
+		// one stays relative, so it still works when the whole folder moves or mounts elsewhere.
+		const target = await readlink(from);
+		await symlink(
+			isAbsolute(target) ? target : relative(dirname(to), resolve(dirname(from), target)),
+			to
+		);
 		return 'symlink';
 	}
-	try {
-		await fs.link(from, to);
-		return 'link';
-	} catch (error) {
-		if (errorCode(error) !== 'EXDEV') throw error;
+	// macOS refuses to link an AppleDouble file on exFAT with EPERM, not ENOTSUP, and it's small,
+	// so it's always copied.
+	if (!basename(from).startsWith('._')) {
+		try {
+			await fs.link(from, to);
+			return 'link';
+		} catch (error) {
+			// Another volume, or one without hard links (exFAT and FAT cards) gets a copy instead.
+			const code = errorCode(error);
+			const noLinks =
+				code === 'EXDEV' ||
+				code === 'ENOTSUP' ||
+				(code === 'EPERM' && fatVolumes.has((await (fs.statfs ?? statfs)(from)).type));
+			if (!noLinks) throw error;
+		}
 	}
-	// Another volume: copy without overwriting, flush it to disk, and check every byte.
+	// Copy without overwriting, flush it to disk, and check every byte.
 	await fs.copyFile(from, to, constants.COPYFILE_EXCL);
 	try {
 		const handle = await open(to, 'r');
@@ -291,7 +405,8 @@ async function place(fs: MoveFs, from: string, to: string): Promise<'link' | 'co
 		await handle.close();
 		const source = await stat(from);
 		await utimes(to, source.atime, source.mtime);
-		if ((await hash(from)) !== (await hash(to))) throw new Error(`copy of ${from} doesn't match`);
+		if ((await hash(from)) !== (await hash(to)))
+			throw Object.assign(new Error(`copy of ${from} doesn't match`), { code: 'EMISMATCH' });
 	} catch (error) {
 		await unlink(to);
 		throw error;
@@ -319,12 +434,21 @@ export async function recover(
 		for (const [index, move] of moves.entries()) {
 			const mine = events.filter((event) => 'move' in event && event.move === index);
 			if (mine.some((event) => 'done' in event || 'skipped' in event)) continue;
+			if (mine.length === 0) continue;
 			const committed = mine.some((event) => 'commit' in event);
-			if (!committed && !mine.some((event) => 'placed' in event)) continue;
-			for (const file of move.files) {
+			for (const [fileIndex, file] of move.files.entries()) {
 				const [from, to] = committed ? [at(file.from), at(file.to)] : [at(file.to), at(file.from)];
 				const inside = (await confined(rootReal, from)) && (await confined(rootReal, to));
-				if (inside && (await sameFile(from, to))) await unlink(from);
+				const cutOff =
+					!committed &&
+					mine.some((event) => 'placing' in event && event.placing === fileIndex) &&
+					!mine.some((event) => 'placed' in event && event.placed === fileIndex);
+				if (!inside) continue;
+				if (await sameFile(from, to)) await unlink(from);
+				// A copy the crash cut short is ours (runBatch saw nothing there before logging it), and
+				// its source is still whole.
+				else if (cutOff && (await lstat(at(file.from)).catch(() => undefined)))
+					await rm(at(file.to), { force: true });
 			}
 			await journal.write(
 				committed
@@ -348,13 +472,23 @@ export async function lastMove(
 	root: string
 ): Promise<{ journal: Journal; moved: PlannedMove[] } | undefined> {
 	const batches = await Journal.load(dir);
-	const undone = new Set(batches.flatMap(({ journal }) => journal.batch.undoes ?? []));
-	for (const { journal, events } of batches.toReversed()) {
-		const { batch } = journal;
-		if (batch.root !== root || batch.kind !== 'move' || undone.has(batch.id)) continue;
-		const moved = batch.moves.filter((_, index) =>
+	const done = ({ journal, events }: (typeof batches)[number]) =>
+		journal.batch.moves.filter((_, index) =>
 			events.some((event) => 'move' in event && event.move === index && 'done' in event)
 		);
+	// Each photo an undo put back, as `<batch it undid>:<id the photo had before that batch>`. An
+	// undo cut off or blocked partway leaves the rest of its batch to undo again.
+	const putBack = new Set(
+		batches.flatMap((loaded) => {
+			const { undoes } = loaded.journal.batch;
+			return undoes ? done(loaded).map((move) => `${undoes}:${move.newId}`) : [];
+		})
+	);
+	for (const loaded of batches.toReversed()) {
+		const { journal } = loaded;
+		const { batch } = journal;
+		if (batch.root !== root || batch.kind !== 'move') continue;
+		const moved = done(loaded).filter((move) => !putBack.has(`${batch.id}:${move.id}`));
 		if (moved.length === 0) continue;
 		return { journal, moved };
 	}
@@ -380,9 +514,16 @@ export async function undoBatch(
 		moves: reverse
 	});
 	const outcome = await runBatch(journal, options);
-	// Folders the move made and the undo emptied go too; rmdir refuses any that still hold a file.
-	const folders = new Set(reverse.flatMap((move) => move.files.map((file) => dirname(file.from))));
-	for (const folder of folders) {
+	// Folders the move made and the undo emptied go too, deepest first, up to the decision folder;
+	// rmdir refuses any that still hold a file.
+	const folders = new Set<string>();
+	for (const move of reverse) {
+		for (const file of move.files) {
+			for (let folder = dirname(file.from); folder !== '.'; folder = dirname(folder))
+				folders.add(folder);
+		}
+	}
+	for (const folder of [...folders].toSorted((a, b) => b.length - a.length)) {
 		try {
 			await rmdir(join(last.journal.batch.root, folder));
 		} catch {

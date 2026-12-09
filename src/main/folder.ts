@@ -29,8 +29,8 @@ export const packageExtensions =
  * DCIM/100MSDCF) are included; a folder reached twice, through a link loop or two links to one
  * place, is read once. Symlinked files are followed wherever they point, since moving one moves
  * only the link. A symlinked folder is entered only if it resolves inside `root`: anything
- * listed may be moved, and files elsewhere are never the open folder's to move. Only the root
- * failing to read is an error.
+ * listed may be moved, and files elsewhere are never the open folder's to move. Hidden files
+ * and folders are skipped, except AppleDouble files. Only the root failing to read is an error.
  */
 export async function listFiles(root: string): Promise<string[]> {
 	const files: string[] = [];
@@ -46,13 +46,15 @@ export async function listFiles(root: string): Promise<string[]> {
 			return [];
 		});
 		for (const entry of entries) {
-			if (entry.name.startsWith('.')) continue;
+			// AppleDouble files (`._name`) are listed so a move takes them along; pairing skips them.
+			const appleDouble = entry.name.startsWith('._');
+			if (entry.name.startsWith('.') && !appleDouble) continue;
 			const child = relative ? `${relative}/${entry.name}` : entry.name;
 			const target = entry.isSymbolicLink()
 				? await stat(join(absolute, entry.name)).catch(() => undefined)
 				: entry;
 			if (target?.isFile()) files.push(child);
-			else if (target?.isDirectory() && !packageExtensions.test(entry.name)) {
+			else if (target?.isDirectory() && !appleDouble && !packageExtensions.test(entry.name)) {
 				const outside =
 					entry.isSymbolicLink() && !isWithin(rootReal, await realpath(join(absolute, entry.name)));
 				if (!outside) await visit(child);
@@ -132,9 +134,15 @@ export class Folder {
 		return (await this.prepare(id)).meta;
 	}
 
-	/** Whether `path` is one of the listed photos' files, the only ones this folder serves. */
-	serves(path: string): boolean {
-		return this.#served.has(path);
+	/**
+	 * Whether `path` is one of the listed photos' files and really sits in the folder, the only
+	 * files it serves. A listed photo can be a symlink to anywhere; it moves as a link, but what
+	 * it points at outside the folder is never shown. Resolved each time, since a link can change.
+	 */
+	async serves(path: string): Promise<boolean> {
+		if (!this.#served.has(path)) return false;
+		const real = await Promise.all([realpath(this.path), realpath(path)]).catch(() => undefined);
+		return real !== undefined && isWithin(...real);
 	}
 
 	/** Path of an item's cached RAW preview, or undefined when it has none. */
@@ -152,9 +160,13 @@ export class Folder {
 		const [jpegStat, rawStat] = await Promise.all(
 			[jpegPath, rawPath].map((path) =>
 				path
-					? // Checking read access up front keeps the renderer from fetching a file it can't have.
+					? // Checking up front keeps the renderer from fetching a file it can't have.
 						access(path, constants.R_OK)
-							.then(() => stat(path))
+							.then(() => this.serves(path))
+							.then((served) => {
+								if (!served) throw new Error('Links outside the folder');
+								return stat(path);
+							})
 							.catch((error: unknown) => {
 								errors.push(reason(error));
 							})

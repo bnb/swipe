@@ -17,6 +17,7 @@ import { createExifTool } from './exif.ts';
 import { emit, initLog } from './log.ts';
 import { Shoot } from './shoot.ts';
 import { servedPath } from './serve.ts';
+import { startup } from './startup.ts';
 import { Store } from './store.ts';
 
 // Tests and the harness run with their own data directory so they never touch real culls.
@@ -24,7 +25,7 @@ if (process.env.SWIPE_USER_DATA) app.setPath('userData', process.env.SWIPE_USER_
 
 // Squirrel runs the app with install/uninstall flags on Windows; nothing to show then. The
 // single-instance lock is per data directory, so it comes after the harness picks one.
-if (started || !app.requestSingleInstanceLock()) app.quit();
+const primary = !started && app.requestSingleInstanceLock();
 
 const userData = app.getPath('userData');
 initLog(join(userData, 'logs'), app.isPackaged);
@@ -83,7 +84,12 @@ ipcMain.handle('prepare', (_event, path: string, id: string) => shoot.current(pa
 ipcMain.handle(
 	'decide',
 	async (_event, path: string, id: string, record: Omit<DecisionRecord, 'meta'> | null) => {
-		await shoot.decide(path, id, record);
+		try {
+			await shoot.decide(path, id, record);
+		} catch (error) {
+			emit({ decide: { item: id, decision: record?.decision ?? null } }, error);
+			throw error;
+		}
 	}
 );
 ipcMain.handle('export', (_event, path: string) => shoot.exportRatings(path));
@@ -180,7 +186,10 @@ function createWindow() {
 			additionalArguments: process.env.SWIPE_HARNESS ? ['--swipe-harness'] : []
 		}
 	});
-	window.once('ready-to-show', () => window?.show());
+	// A harness window that took focus would get whatever is typed on the desktop as it runs.
+	window.once('ready-to-show', () =>
+		process.env.SWIPE_HARNESS ? window?.showInactive() : window?.show()
+	);
 	window.webContents.once('did-finish-load', () => {
 		loaded = true;
 		openPath(pendingPath ?? pathFromArgs(process.argv));
@@ -221,12 +230,13 @@ function start() {
 	});
 }
 
-// Moves a crash cut off are settled before the window can show the folder they touched.
-void shoot
-	.recover()
-	.catch((error: unknown) => emit({ move: { action: 'recover' } }, error))
-	.then(() => app.whenReady())
-	.then(start);
+void startup({
+	primary,
+	recover: () => shoot.recover(),
+	ready: () => app.whenReady(),
+	start,
+	quit: () => app.quit()
+});
 
 // Closing the window keeps the app running on macOS, as Mac apps do; elsewhere it quits.
 app.on('window-all-closed', () => {

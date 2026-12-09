@@ -4,10 +4,19 @@ import { sidecarName } from './xmp.ts';
 
 export const defaultMoveFolders: MoveFolders = { super: 'super', hot: 'hot', not: 'not' };
 
-/** A decision folder is one plain folder name inside the shoot: no paths, nothing hidden. */
-export function validFolderName(name: string): boolean {
-	return name.length > 0 && name.length <= 100 && !/[/\\:]/.test(name) && !name.startsWith('.');
+/**
+ * Why a decision folder name won't do, as a one-line hint, or undefined when it's fine. A
+ * decision folder is one plain folder name inside the shoot: no paths, nothing hidden.
+ */
+export function folderNameProblem(name: string): string | undefined {
+	if (name.length === 0) return 'Give each folder a name';
+	if (name.length > 100) return 'Keep folder names to 100 characters';
+	if (/[/\\:]/.test(name)) return "Folder names can't have / \\ or :";
+	if (name.startsWith('.')) return "Folder names can't start with a dot";
+	return undefined;
 }
+
+export const validFolderName = (name: string) => folderNameProblem(name) === undefined;
 
 export interface PlannedFile {
 	/** Paths relative to the open folder, `/`-separated. */
@@ -53,11 +62,16 @@ const safeRelative = (path: string) =>
 
 const dirOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
 const baseOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
+const under = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
+
+/** The AppleDouble file (`._name`) macOS keeps a file's metadata in on exFAT, FAT and the like. */
+const appleDoubleOf = (path: string) => under(dirOf(path), `._${baseOf(path)}`);
 
 /**
  * What moving decided photos into their decision's folder would do. Each photo moves whole:
- * JPEG, RAW and sidecars, including the .xmp the move writes first. Undecided photos and ones
- * already in place stay. Two photos that would land on the same name (folders on macOS ignore
+ * JPEG, RAW and sidecars, including the .xmp the move writes first, and their AppleDouble files.
+ * Its subfolders come along under the decision folder. Undecided photos and ones already in place
+ * stay. Two photos that would land on the same name (folders on macOS ignore
  * case) can't both move, so the later one is skipped. Files already sitting at a target are
  * found when the move runs, which never overwrites.
  */
@@ -79,6 +93,7 @@ export function planMoves(
 		undecided: 0
 	};
 	const taken = new Set<string>();
+	const decisionFolders = new Set(Object.values(folders));
 	for (const item of items) {
 		const decision = own(decisions, item.id)?.decision;
 		if (!decision) {
@@ -87,37 +102,56 @@ export function planMoves(
 		}
 		const primary = item.jpeg ?? item.raw ?? item.name;
 		const target = folders[decision];
-		if (dirOf(primary) === target) {
+		// A photo keeps its subfolders under the decision folder, so same-named photos from two
+		// card folders both move. One already in a decision folder swaps only that first part.
+		const [first, ...rest] = dirOf(primary).split('/');
+		if (first === target) {
 			plan.inPlace++;
 			continue;
 		}
-		const paths = [
-			...new Set([item.jpeg, item.raw, ...(item.sidecars ?? []), sidecarName(item)])
-		].filter((path): path is string => path !== undefined);
-		const files = paths.map((from): PlannedFile => {
-			const file: PlannedFile = { from, to: `${target}/${baseOf(from)}` };
-			const known = info(from);
+		const sub = decisionFolders.has(first) ? rest.join('/') : dirOf(primary);
+		const into = sub ? `${target}/${sub}` : target;
+		// One entry per file, ignoring case like macOS folders do: an existing DSC_1.XMP is the
+		// sidecar export writes as DSC_1.xmp, and listing it twice would collide with itself.
+		const byName = new Map<string, string>();
+		for (const path of [item.jpeg, item.raw, ...(item.sidecars ?? []), sidecarName(item)]) {
+			if (path !== undefined && !byName.has(path.toLowerCase()))
+				byName.set(path.toLowerCase(), path);
+		}
+		const written = sidecarName(item).toLowerCase();
+		const files = [...byName].map(([lower, from]): PlannedFile => {
+			const file: PlannedFile = { from, to: `${into}/${baseOf(from)}` };
+			// The move rewrites this sidecar with the ratings just before it runs, so its size and time
+			// are expected to change.
+			const known = lower === written ? undefined : info(from);
 			if (known) Object.assign(file, { bytes: known.bytes, mtimeMs: known.mtimeMs });
 			if (from !== item.jpeg && from !== item.raw) file.optional = true;
 			return file;
 		});
+		// AppleDouble files go last: on macOS, copying a photo onto exFAT can make one for it, which
+		// this one then replaces. They change with any metadata write, so size and time aren't kept.
+		for (const from of byName.values()) {
+			const appleDouble = appleDoubleOf(from);
+			if (info(appleDouble))
+				files.push({ from: appleDouble, to: `${into}/${baseOf(appleDouble)}`, optional: true });
+		}
 		// Listed paths never climb out of the folder; a plan that does is refused, not trusted.
-		if (paths.some((path) => !safeRelative(path))) {
-			plan.skipped.push({ name: item.name, reason: `${item.name} is outside the folder` });
+		if ([...byName.values()].some((path) => !safeRelative(path))) {
+			plan.skipped.push({ name: item.name, reason: 'Outside the folder' });
 			continue;
 		}
 		const targets = files.map((file) => file.to.toLowerCase());
 		if (targets.some((to) => taken.has(to))) {
 			plan.skipped.push({
 				name: item.name,
-				reason: `Another photo named ${item.name} is going to ${target}`
+				reason: `Another photo with this name is going to ${into}`
 			});
 			continue;
 		}
 		for (const to of targets) taken.add(to);
 		plan.moves.push({
 			id: item.id,
-			newId: `${target}/${item.name}`.toLowerCase(),
+			newId: `${into}/${item.name}`.toLowerCase(),
 			name: item.name,
 			decision,
 			files

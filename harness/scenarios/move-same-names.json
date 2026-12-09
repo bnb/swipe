@@ -1,0 +1,73 @@
+{
+	"$schema": "../scenario.schema.json",
+	"description": "Card folders with the same file name, all hot: each keeps its card folder under hot, so all three move, and a Mac's AppleDouble file goes with its photo.",
+	"fixture": {
+		"files": [
+			{
+				"name": "DCIM/100A/DSC_0001.JPG",
+				"kind": "jpeg",
+				"width": 600,
+				"height": 400
+			},
+			{
+				"name": "DCIM/101A/DSC_0001.JPG",
+				"kind": "jpeg",
+				"width": 600,
+				"height": 400
+			},
+			{
+				"name": "DCIM/102A/DSC_0001.JPG",
+				"kind": "jpeg",
+				"width": 600,
+				"height": 400
+			},
+			{
+				"name": "DCIM/100A/._DSC_0001.JPG",
+				"kind": "text"
+			}
+		]
+	},
+	"steps": [
+		{
+			"open": true,
+			"expect": {
+				"total": 3
+			}
+		},
+		{
+			"key": "ArrowRight",
+			"times": 3,
+			"delayMs": 100,
+			"expect": {
+				"decided": 3
+			}
+		},
+		{
+			"key": "Meta+Shift+m",
+			"label": "dry run",
+			"expect": {
+				"text": ["Move 3 photos"],
+				"notText": ["Another photo"]
+			}
+		},
+		{
+			"key": "Escape"
+		},
+		{
+			"move": true,
+			"expect": {
+				"text": ["Moved 3 photos"],
+				"files": {
+					"hot/DCIM/100A/DSC_0001.JPG": true,
+					"hot/DCIM/100A/._DSC_0001.JPG": true,
+					"hot/DCIM/101A/DSC_0001.JPG": true,
+					"hot/DCIM/102A/DSC_0001.JPG": true,
+					"DCIM/100A/._DSC_0001.JPG": false
+				}
+			}
+		},
+		{
+			"key": "Escape"
+		}
+	]
+}

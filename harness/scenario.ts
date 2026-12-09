@@ -71,6 +71,8 @@ type Action =
 	| { otherVolume: string }
 	/** Make the fixture folder read-only (true) or writable again (false). */
 	| { readOnly: boolean }
+	/** Make the app's saved decisions read-only (true), so saving one fails, or writable again. */
+	| { readOnlyData: boolean }
 	/** Quit, garble every saved folder's decisions, and start again. */
 	| { corruptDecisions: true }
 	/** Add files to the open folder from outside the app, then wait for it to notice. */
@@ -107,6 +109,8 @@ export interface ScenarioResult {
 	steps: number;
 	openMs: number[];
 	paints: { count: number; preloaded: number; p50?: number; p95?: number; max?: number };
+	/** Paints over budget with what ran during them, so summary.json explains each miss. */
+	slowPaints: (Violation & { step: number })[];
 	report: string;
 }
 
@@ -138,6 +142,7 @@ function describeStep(step: Step): string {
 	if ('killDuringMove' in step) return 'kill during move';
 	if ('otherVolume' in step) return `${step.otherVolume} on another volume`;
 	if ('readOnly' in step) return step.readOnly ? 'read-only' : 'writable';
+	if ('readOnlyData' in step) return step.readOnlyData ? 'read-only data' : 'writable data';
 	if ('addFiles' in step) return 'add files';
 	if ('removeFiles' in step) return 'remove files';
 	if ('undoMove' in step) return 'undo move';
@@ -229,6 +234,7 @@ export async function prepareRun(
 /** Removes a run's temporary files, restoring permissions the fixture or a step took away. */
 export async function cleanupRun(base: string): Promise<void> {
 	await setReadOnly(join(base, 'photos'), false);
+	await setReadOnly(join(base, 'data', 'folders'), false);
 	await rm(base, { recursive: true, force: true });
 }
 
@@ -259,6 +265,7 @@ export async function runScenario(
 	const original = await photoHashes(photos);
 	const openMs: number[] = [];
 	const allPaints: AppState['paints'] = [];
+	const slowPaints: ScenarioResult['slowPaints'] = [];
 	try {
 		await session.launch();
 		for (const [index, step] of scenario.steps.entries()) {
@@ -280,6 +287,8 @@ export async function runScenario(
 			else if ('otherVolume' in step)
 				cleanups.push(await onOtherVolume(base, photos, step.otherVolume));
 			else if ('readOnly' in step) await setReadOnly(photos, step.readOnly);
+			else if ('readOnlyData' in step)
+				await setReadOnly(join(userData, 'folders'), step.readOnlyData);
 			else if ('corruptDecisions' in step) {
 				await session.close();
 				await corruptDecisions(userData);
@@ -301,6 +310,9 @@ export async function runScenario(
 			}
 			const checkpoint = await session.checkpoint();
 			allPaints.push(...checkpoint.paints);
+			for (const violation of checkpoint.violations)
+				if (violation.invariant === 'paint-budget')
+					slowPaints.push({ step: index + 1, ...violation });
 			const stepFailures = step.expect
 				? await check(step.expect, session, checkpoint.state, photos, opened, checkpoint.paints)
 				: [];
@@ -360,6 +372,7 @@ export async function runScenario(
 			p95: percentile(sorted, 0.95),
 			max: sorted.at(-1)
 		},
+		slowPaints,
 		report
 	};
 	await writeJson(join(report, 'result.json'), result);

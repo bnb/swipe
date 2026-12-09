@@ -6,7 +6,7 @@ import { cp, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { AxeBuilder } from '@axe-core/playwright';
 import { _electron, type ElectronApplication, type Page } from '@playwright/test';
-import type { AppState } from '../src/shared/harness.ts';
+import type { AppState, PaintTimings } from '../src/shared/harness.ts';
 
 export const root = join(import.meta.dirname, '..');
 
@@ -36,6 +36,8 @@ export function ensureBuilt(force = false): void {
 export interface Violation {
 	invariant: 'console' | 'displayed' | 'paint-budget' | 'layout-shift' | 'blank-frame' | 'a11y';
 	detail: string;
+	/** For a paint over budget: what the renderer was doing between key down and the frame. */
+	timings?: PaintTimings;
 }
 
 export interface Checkpoint {
@@ -88,6 +90,14 @@ export class AppSession {
 		});
 		this.page.on('pageerror', (error) => this.#console.push(`pageerror: ${error.message}`));
 		await this.page.waitForFunction(() => window.swipeHarness !== undefined);
+		// A window with keyboard focus gets whatever is typed on the desktop mid-run; Playwright's
+		// keys don't need it.
+		const focused = await this.app.evaluate(async ({ BrowserWindow }) => {
+			const [shown] = BrowserWindow.getAllWindows();
+			while (!shown.isVisible()) await new Promise((resolve) => setTimeout(resolve, 10));
+			return shown.isFocused();
+		});
+		if (focused) throw new Error('the app window took keyboard focus');
 		this.#seenPaints = 0;
 		this.#blankFrames = 0;
 		this.#layoutShift = 0;
@@ -146,7 +156,7 @@ export class AppSession {
 
 	/** Undoes the last move from the open move dialog, and returns the new result's heading. */
 	async undoMove(): Promise<string> {
-		await this.page.getByRole('button', { name: /^Undo (last )?move$/ }).click();
+		await this.page.getByRole('button', { name: 'Undo move' }).click();
 		return this.#moveResult(/^Put back/);
 	}
 
@@ -253,7 +263,11 @@ export class AppSession {
 			if (paint.preloaded && paint.isolated && paint.ms > budget) {
 				violations.push({
 					invariant: 'paint-budget',
-					detail: `${paint.id} took ${paint.ms} ms (budget ${budget} ms)`
+					detail: `${paint.id} took ${paint.ms} ms (budget ${budget} ms)`,
+					timings: await this.page.evaluate(
+						([start, end]) => window.swipeHarness?.timings(start, end),
+						[paint.start, paint.start + paint.ms]
+					)
 				});
 			}
 		}

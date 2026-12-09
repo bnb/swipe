@@ -6,6 +6,7 @@ import {
 	matchesFilter,
 	own,
 	resumeCursor,
+	takeBack,
 	undo,
 	type Session
 } from './session.ts';
@@ -99,6 +100,36 @@ describe('undo', () => {
 			expect(session).toEqual(start());
 		}
 	);
+});
+
+describe('takeBack', () => {
+	it('should put back what a photo held before a decision that was not saved', () => {
+		// Arrange
+		const hot = record('hot');
+		const first = decide({ decisions: {}, undo: [], cursor: 0 }, 'a', hot);
+		const second = decide(decide(first, 'a', record('not')), 'b', record('super'));
+
+		// Act
+		const reDecided = takeBack(second, 'a', second.decisions.a, hot);
+		const fresh = takeBack(second, 'b', second.decisions.b, undefined);
+
+		// Assert
+		expect(reDecided.decisions.a).toBe(hot);
+		expect(fresh.decisions).not.toHaveProperty('b');
+		expect(fresh.cursor).toBe(second.cursor);
+	});
+
+	it('should keep a newer decision made while the failed one was saving', () => {
+		// Arrange
+		const failed = decide({ decisions: {}, undo: [], cursor: 0 }, 'a', record('hot'));
+		const newer = decide(failed, 'a', record('not'));
+
+		// Act
+		const after = takeBack(newer, 'a', failed.decisions.a, undefined);
+
+		// Assert
+		expect(after).toBe(newer);
+	});
 });
 
 describe('matchesFilter', () => {

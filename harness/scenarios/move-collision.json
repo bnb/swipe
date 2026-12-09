@@ -57,7 +57,7 @@
 		{
 			"move": true,
 			"expect": {
-				"text": ["Moved 1 photo", "hot/DSC_0002.NEF already exists"],
+				"text": ["Moved 1 photo", "There's already a DSC_0002.NEF in hot"],
 				"files": {
 					"hot/DSC_0001.JPG": true,
 					"DSC_0002.JPG": true,

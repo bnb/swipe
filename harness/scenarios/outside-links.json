@@ -1,6 +1,6 @@
 {
 	"$schema": "../scenario.schema.json",
-	"description": "Symlinks that lead out of the opened folder: a linked folder is never entered or moved into, a linked photo moves as a link, and nothing outside is touched.",
+	"description": "Symlinks that lead out of the opened folder: a linked folder is never entered or moved into, a linked photo moves as a link but is never shown, and nothing outside is touched.",
 	"fixture": {
 		"files": [
 			{
@@ -59,7 +59,12 @@
 		},
 		{
 			"key": "ArrowRight",
-			"label": "hot IN_2"
+			"label": "hot IN_2",
+			"expect": {
+				"current": "linked",
+				"displayState": "error",
+				"text": ["Can't show linked.JPG"]
+			}
 		},
 		{
 			"key": "ArrowUp",

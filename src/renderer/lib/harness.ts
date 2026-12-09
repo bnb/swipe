@@ -1,6 +1,7 @@
-import type { AppState, Screen } from '../../shared/harness.ts';
+import type { AppState, PaintTimings, Screen } from '../../shared/harness.ts';
 import { own } from '../../shared/session.ts';
 import type { Culler } from './culler.svelte.ts';
+import { TimingBuffer, type LongAnimationFrame } from './paint-timing.ts';
 
 interface LayoutShift extends PerformanceEntry {
 	value: number;
@@ -10,7 +11,12 @@ interface LayoutShift extends PerformanceEntry {
 
 declare global {
 	interface Window {
-		swipeHarness?: { state: () => AppState; open: (path: string) => Promise<void> };
+		swipeHarness?: {
+			state: () => AppState;
+			open: (path: string) => Promise<void>;
+			/** Event Timing and Long Animation Frame entries that overlap `start` to `end`. */
+			timings: (start: number, end: number) => PaintTimings;
+		};
 	}
 }
 
@@ -42,8 +48,29 @@ export function exposeHarness(culler: Culler): void {
 		}
 	}).observe({ type: 'layout-shift', buffered: true });
 
+	const timings = new TimingBuffer();
+	const events = new PerformanceObserver((list) =>
+		timings.addEvents(list.getEntries() as PerformanceEventTiming[])
+	);
+	// 16 ms is the lowest threshold allowed, and anything shorter fits in a frame anyway.
+	events.observe({
+		type: 'event',
+		buffered: true,
+		durationThreshold: 16
+	} as PerformanceObserverInit);
+	const frames = new PerformanceObserver((list) =>
+		timings.addFrames(list.getEntries() as unknown as LongAnimationFrame[])
+	);
+	frames.observe({ type: 'long-animation-frame', buffered: true });
+
 	window.swipeHarness = {
 		open: (path) => culler.open(path),
+		timings: (start, end) => {
+			// Entries can be queued without their callback having run yet.
+			timings.addEvents(events.takeRecords() as PerformanceEventTiming[]);
+			timings.addFrames(frames.takeRecords() as unknown as LongAnimationFrame[]);
+			return timings.during(start, end);
+		},
 		state: () => {
 			const canvas = document.querySelector<HTMLElement>('[data-viewer]');
 			const item = culler.current;

@@ -7,11 +7,16 @@ export default defineConfig({
 		coverage: {
 			provider: 'v8',
 			// UI and Electron wiring are exercised by the Playwright harness, not unit tests.
-			include: ['src/shared/**/*.ts', 'src/main/**/*.ts', 'src/renderer/lib/format.ts'],
+			include: [
+				'src/shared/**/*.ts',
+				'src/main/**/*.ts',
+				'src/renderer/lib/format.ts',
+				'src/renderer/lib/paint-timing.ts'
+			],
 			exclude: ['src/main/main.ts', 'src/shared/types.ts', 'src/shared/harness.ts', '**/*.spec.ts'],
-			// Just under the lowest of repeated runs (99.77, 96.71, 99.55, 100); the watcher tests reach a
+			// Just under the lowest of repeated runs (99.77, 97.05, 99.56, 100); the watcher tests reach a
 			// few branches only when file events arrive in a given order.
-			thresholds: { statements: 99.7, branches: 96.7, functions: 99.5, lines: 99.9 }
+			thresholds: { statements: 99.7, branches: 97, functions: 99.5, lines: 99.9 }
 		}
 	}
 });

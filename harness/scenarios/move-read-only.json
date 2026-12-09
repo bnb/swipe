@@ -45,13 +45,14 @@
 		{
 			"move": true,
 			"expect": {
-				"text": ["Moved 0 photos", "2 photos stayed put"],
+				"text": ["Moved 0 photos", "2 photos stayed put", "No permission to move it"],
 				"files": {
 					"DSC_0001.JPG": true,
 					"DSC_0002.NEF": true,
 					"super": false
 				},
-				"decided": 2
+				"decided": 2,
+				"notText": ["EACCES", "/var/", "/private/"]
 			}
 		},
 		{

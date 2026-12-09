@@ -1,0 +1,74 @@
+{
+	"$schema": "../scenario.schema.json",
+	"description": "A decision that can't be saved is taken back with a one-line note, so the screen never shows one the disk doesn't have.",
+	"fixture": {
+		"files": [
+			{
+				"name": "DSC_0001.JPG",
+				"kind": "jpeg",
+				"width": 600,
+				"height": 400
+			},
+			{
+				"name": "DSC_0002.JPG",
+				"kind": "jpeg",
+				"width": 600,
+				"height": 400
+			},
+			{
+				"name": "DSC_0003.JPG",
+				"kind": "jpeg",
+				"width": 600,
+				"height": 400
+			}
+		]
+	},
+	"steps": [
+		{
+			"open": true,
+			"expect": {
+				"total": 3
+			}
+		},
+		{
+			"key": "ArrowRight",
+			"label": "hot, saved"
+		},
+		{
+			"wait": 800
+		},
+		{
+			"readOnlyData": true
+		},
+		{
+			"key": "ArrowRight",
+			"label": "hot, can't be saved"
+		},
+		{
+			"wait": 1500,
+			"label": "the save fails",
+			"expect": {
+				"text": ["Couldn't save a decision, so it was taken back"],
+				"decided": 1,
+				"decisions": {
+					"dsc_0001": "hot",
+					"dsc_0002": null
+				}
+			}
+		},
+		{
+			"readOnlyData": false
+		},
+		{
+			"relaunch": "folder",
+			"label": "reopen",
+			"expect": {
+				"decided": 1,
+				"decisions": {
+					"dsc_0001": "hot",
+					"dsc_0002": null
+				}
+			}
+		}
+	]
+}

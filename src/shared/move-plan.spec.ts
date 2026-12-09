@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { defaultMoveFolders, planMoves, validFolderName, type FileInfo } from './move-plan.ts';
+import {
+	defaultMoveFolders,
+	folderNameProblem,
+	planMoves,
+	validFolderName,
+	type FileInfo
+} from './move-plan.ts';
 import type { Decision, DecisionRecord, Item } from './types.ts';
 
 describe('planMoves', () => {
@@ -24,6 +30,21 @@ describe('planMoves', () => {
 					{ from: 'DSC_0001.xmp', to: 'super/DSC_0001.xmp', optional: true }
 				]
 			}
+		]);
+	});
+
+	it('should list a sidecar once when its name differs from the one export writes only in case', () => {
+		// Arrange: the camera or another app wrote DSC_0001.XMP; export writes DSC_0001.xmp.
+		const items = [pair('DSC_0001', ['DSC_0001.XMP'])];
+
+		// Act
+		const plan = planMoves(items, decisions({ dsc_0001: 'hot' }), defaultMoveFolders, sizes);
+
+		// Assert
+		expect(plan.moves[0].files.map((file) => file.from)).toEqual([
+			'DSC_0001.JPG',
+			'DSC_0001.NEF',
+			'DSC_0001.XMP'
 		]);
 	});
 
@@ -54,36 +75,77 @@ describe('planMoves', () => {
 		expect(plan.moves[0].newId).toBe('not/a');
 	});
 
-	it('should flatten card subfolders into the decision folder', () => {
+	it('should keep card subfolders under the decision folder, so same names from two folders both move', () => {
 		// Act
 		const plan = planMoves(
-			[pair('DCIM/100MSDCF/DSC_1')],
-			decisions({ 'dcim/100msdcf/dsc_1': 'hot' }),
+			[pair('DCIM/100MSDCF/DSC_1'), pair('DCIM/101MSDCF/DSC_1'), pair('not/DCIM/102MSDCF/DSC_1')],
+			decisions({
+				'dcim/100msdcf/dsc_1': 'hot',
+				'dcim/101msdcf/dsc_1': 'hot',
+				'not/dcim/102msdcf/dsc_1': 'hot'
+			}),
 			defaultMoveFolders,
 			sizes
 		);
 
 		// Assert
-		expect(plan.moves[0].files[0].to).toBe('hot/DSC_1.JPG');
+		expect(plan.moves.map((move) => [move.files[0].to, move.newId])).toEqual([
+			['hot/DCIM/100MSDCF/DSC_1.JPG', 'hot/dcim/100msdcf/dsc_1'],
+			['hot/DCIM/101MSDCF/DSC_1.JPG', 'hot/dcim/101msdcf/dsc_1'],
+			['hot/DCIM/102MSDCF/DSC_1.JPG', 'hot/dcim/102msdcf/dsc_1']
+		]);
+		expect(plan.skipped).toEqual([]);
+	});
+
+	it('should count a photo anywhere under its decision folder as in place', () => {
+		// Act
+		const plan = planMoves(
+			[pair('hot/DCIM/100MSDCF/DSC_1')],
+			decisions({ 'hot/dcim/100msdcf/dsc_1': 'hot' }),
+			defaultMoveFolders,
+			sizes
+		);
+
+		// Assert
+		expect(plan.moves).toEqual([]);
+		expect(plan.inPlace).toBe(1);
 	});
 
 	it('should skip a second photo headed for the same name, ignoring case', () => {
-		// Arrange
-		const items = [pair('card1/DSC_1'), pair('card2/dsc_1')];
+		// Arrange: both were moved before, into different decision folders, and are now both hot.
+		const items = [pair('not/DSC_1'), pair('super/dsc_1')];
 
 		// Act
 		const plan = planMoves(
 			items,
-			decisions({ 'card1/dsc_1': 'hot', 'card2/dsc_1': 'hot' }),
+			decisions({ 'not/dsc_1': 'hot', 'super/dsc_1': 'hot' }),
 			defaultMoveFolders,
 			sizes
 		);
 
 		// Assert
-		expect(plan.moves.map((move) => move.id)).toEqual(['card1/dsc_1']);
+		expect(plan.moves.map((move) => move.id)).toEqual(['not/dsc_1']);
 		expect(plan.skipped).toEqual([
-			{ name: 'dsc_1', reason: 'Another photo named dsc_1 is going to hot' }
+			{ name: 'dsc_1', reason: 'Another photo with this name is going to hot' }
 		]);
+	});
+
+	it("should take each file's AppleDouble file along, last", () => {
+		// Arrange: a card from a Mac, where only the JPEG and the THM have metadata.
+		const items = [pair('DCIM/DSC_1', ['DCIM/DSC_1.THM'])];
+		const listed = new Set(['DCIM/._DSC_1.JPG', 'DCIM/._DSC_1.THM']);
+
+		// Act
+		const plan = planMoves(items, decisions({ 'dcim/dsc_1': 'hot' }), defaultMoveFolders, (path) =>
+			listed.has(path) ? { bytes: 4096, mtimeMs: 1 } : sizes(path)
+		);
+
+		// Assert
+		expect(plan.moves[0].files.slice(-2)).toEqual([
+			{ from: 'DCIM/._DSC_1.JPG', to: 'hot/DCIM/._DSC_1.JPG', optional: true },
+			{ from: 'DCIM/._DSC_1.THM', to: 'hot/DCIM/._DSC_1.THM', optional: true }
+		]);
+		expect(plan.summary.hot.bytes).toBe(36);
 	});
 
 	it('should refuse an item whose paths climb out of the folder', () => {
@@ -100,7 +162,7 @@ describe('planMoves', () => {
 
 		// Assert
 		expect(plan.moves.map((move) => move.id)).toEqual(['a']);
-		expect(plan.skipped).toEqual([{ name: 'x', reason: 'x is outside the folder' }]);
+		expect(plan.skipped).toEqual([{ name: 'x', reason: 'Outside the folder' }]);
 	});
 
 	it('should use the folder names from settings', () => {
@@ -148,6 +210,22 @@ describe('validFolderName', () => {
 	});
 });
 
+describe('folderNameProblem', () => {
+	it('should say in one line what is wrong with a name', () => {
+		// Assert
+		expect(['', 'x'.repeat(101), 'a/b', 'C:', '.hidden', 'keepers'].map(folderNameProblem)).toEqual(
+			[
+				'Give each folder a name',
+				'Keep folder names to 100 characters',
+				"Folder names can't have / \\ or :",
+				"Folder names can't have / \\ or :",
+				"Folder names can't start with a dot",
+				undefined
+			]
+		);
+	});
+});
+
 // Helpers
 
 function pair(path: string, sidecars?: string[]): Item {
@@ -162,5 +240,6 @@ function decisions(choices: Record<string, Decision>): Record<string, DecisionRe
 }
 
 function sizes(path: string): FileInfo | undefined {
-	return path.endsWith('.xmp') ? undefined : { bytes: 12, mtimeMs: 1 };
+	const hidden = path.slice(path.lastIndexOf('/') + 1).startsWith('.');
+	return path.endsWith('.xmp') || hidden ? undefined : { bytes: 12, mtimeMs: 1 };
 }

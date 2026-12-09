@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { Decision, MoveFolders, MovePreview, MoveResult } from '../../shared/types.ts';
-	import { validFolderName } from '../../shared/move-plan.ts';
+	import { folderNameProblem, validFolderName } from '../../shared/move-plan.ts';
 	import * as Dialog from '$lib/components/ui/dialog/index.ts';
 	import { Button } from '$lib/components/ui/button/index.ts';
 	import { Input } from '$lib/components/ui/input/index.ts';
@@ -34,7 +34,7 @@
 	const total = $derived(
 		state?.step === 'plan' ? decisions.reduce((sum, decision) => sum + state.preview.summary[decision].photos, 0) : 0
 	);
-	const namesValid = $derived(decisions.every((decision) => validFolderName(folders[decision])));
+	const nameProblem = $derived(decisions.map((decision) => folderNameProblem(folders[decision])).find(Boolean));
 	const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 </script>
 
@@ -43,10 +43,7 @@
 		{#if state?.step === 'plan'}
 			<Dialog.Header>
 				<Dialog.Title>Move into folders</Dialog.Title>
-				<Dialog.Description>
-					Moves each decided photo, with its RAW and sidecars, into a folder here. Ratings are
-					written first. Nothing gets overwritten, and you can undo it.
-				</Dialog.Description>
+				<Dialog.Description>Decided photos move into these folders with their RAWs and sidecars.</Dialog.Description>
 			</Dialog.Header>
 			<div class="grid grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-2 text-sm">
 				{#each decisions as decision (decision)}
@@ -56,6 +53,7 @@
 						class="h-8"
 						value={folders[decision]}
 						aria-invalid={!validFolderName(folders[decision])}
+						aria-describedby={validFolderName(folders[decision]) ? undefined : 'folder-hint'}
 						onchange={(event) => onrename(decision, event.currentTarget.value.trim())}
 					/>
 					<span class="text-right text-neutral-300 tabular-nums">
@@ -63,6 +61,9 @@
 					</span>
 				{/each}
 			</div>
+			{#if nameProblem}
+				<p id="folder-hint" class="text-destructive text-sm">{nameProblem}</p>
+			{/if}
 			<p class="text-sm text-neutral-400">
 				{plural(state.preview.undecided, 'undecided photo')}{state.preview.inPlace > 0
 					? ` and ${state.preview.inPlace} already in place`
@@ -70,17 +71,17 @@
 			</p>
 			{#if state.preview.skipped.length > 0}
 				<ul class="max-h-28 overflow-y-auto text-sm text-neutral-300">
-					{#each state.preview.skipped as skipped (skipped.name)}
-						<li>{skipped.reason}</li>
+					{#each state.preview.skipped as skipped, index (index)}
+						<li><span class="text-neutral-100">{skipped.name}</span>: {skipped.reason}</li>
 					{/each}
 				</ul>
 			{/if}
 			<Dialog.Footer>
 				{#if canUndo}
-					<Button variant="ghost" class="sm:mr-auto" onclick={onundo}>Undo last move</Button>
+					<Button variant="ghost" class="sm:mr-auto" onclick={onundo}>Undo move</Button>
 				{/if}
 				<Button variant="secondary" onclick={onclose}>Cancel</Button>
-				<Button disabled={total === 0 || !namesValid} onclick={onconfirm}>Move {plural(total, 'photo')}</Button>
+				<Button disabled={total === 0 || nameProblem !== undefined} onclick={onconfirm}>Move {plural(total, 'photo')}</Button>
 			</Dialog.Footer>
 		{:else if state?.step === 'moving'}
 			<Dialog.Header>

@@ -368,6 +368,15 @@
 					}
 				},
 				{
+					"required": ["readOnlyData"],
+					"properties": {
+						"readOnlyData": {
+							"type": "boolean",
+							"description": "Make the app's saved decisions read-only, so saving one fails, or writable again."
+						}
+					}
+				},
+				{
 					"required": ["corruptDecisions"],
 					"properties": {
 						"corruptDecisions": {

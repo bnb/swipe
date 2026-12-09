@@ -28,6 +28,12 @@ const defaultSettings: Settings = {
 /** Folder files are named by a hash of the folder's path; anything else in there isn't one. */
 const folderFilePattern = /^[\da-f]{40}\.json$/;
 
+interface Pending {
+	timer: ReturnType<typeof setTimeout>;
+	value: () => unknown;
+	saved: PromiseWithResolvers<void>;
+}
+
 const omitSetAside = (key: string, value: unknown) => (key === 'setAside' ? undefined : value);
 
 /**
@@ -37,7 +43,9 @@ const omitSetAside = (key: string, value: unknown) => (key === 'setAside' ? unde
 export class Store {
 	#settings: Settings | undefined;
 	#folders = new Map<string, Promise<FolderData>>();
-	#timers = new Map<string, { timer: ReturnType<typeof setTimeout>; value: () => unknown }>();
+	#timers = new Map<string, Pending>();
+	/** Each file's latest write, kept after it lands so a caller can still ask how it went. */
+	#saves = new Map<string, PromiseWithResolvers<void>>();
 	#writes = new Set<Promise<void>>();
 	#decisions: Promise<unknown> = Promise.resolve();
 
@@ -174,24 +182,42 @@ export class Store {
 		return saved.filter((data): data is FolderData => data !== undefined);
 	}
 
+	/** Settles once the folder's latest change is on disk, and rejects if writing it failed. */
+	saved(path: string): Promise<void> {
+		return this.#saves.get(this.#folderFile(path))?.promise ?? Promise.resolve();
+	}
+
 	#schedule(file: string, value: () => unknown): void {
-		clearTimeout(this.#timers.get(file)?.timer);
-		const pending = {
+		const previous = this.#timers.get(file);
+		clearTimeout(previous?.timer);
+		// Changes that wait for one write are saved, or not, together.
+		let saved = previous?.saved;
+		if (!saved) {
+			saved = Promise.withResolvers<void>();
+			// Most changes don't ask; a failed write is already reported through onError.
+			saved.promise.catch(() => undefined);
+			this.#saves.set(file, saved);
+		}
+		const pending: Pending = {
 			value,
+			saved,
 			timer: setTimeout(() => this.#write(file, pending), this.writeDelayMs)
 		};
 		this.#timers.set(file, pending);
 	}
 
-	#write(
-		file: string,
-		pending: { timer: ReturnType<typeof setTimeout>; value: () => unknown }
-	): void {
+	#write(file: string, pending: Pending): void {
 		clearTimeout(pending.timer);
 		this.#timers.delete(file);
 		const write = mkdir(dirname(file), { recursive: true })
 			.then(() => writeFileAtomic(file, JSON.stringify(pending.value(), omitSetAside)))
-			.catch((error: unknown) => this.onError(error, file))
+			.then(
+				() => pending.saved.resolve(),
+				(error: unknown) => {
+					this.onError(error, file);
+					pending.saved.reject(error);
+				}
+			)
 			.finally(() => this.#writes.delete(write));
 		this.#writes.add(write);
 	}
