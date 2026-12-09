@@ -134,9 +134,15 @@ export class Folder {
 		return (await this.prepare(id)).meta;
 	}
 
-	/** Whether `path` is one of the listed photos' files, the only ones this folder serves. */
-	serves(path: string): boolean {
-		return this.#served.has(path);
+	/**
+	 * Whether `path` is one of the listed photos' files and really sits in the folder, the only
+	 * files it serves. A listed photo can be a symlink to anywhere; it moves as a link, but what
+	 * it points at outside the folder is never shown. Resolved each time, since a link can change.
+	 */
+	async serves(path: string): Promise<boolean> {
+		if (!this.#served.has(path)) return false;
+		const real = await Promise.all([realpath(this.path), realpath(path)]).catch(() => undefined);
+		return real !== undefined && isWithin(...real);
 	}
 
 	/** Path of an item's cached RAW preview, or undefined when it has none. */
@@ -154,9 +160,13 @@ export class Folder {
 		const [jpegStat, rawStat] = await Promise.all(
 			[jpegPath, rawPath].map((path) =>
 				path
-					? // Checking read access up front keeps the renderer from fetching a file it can't have.
+					? // Checking up front keeps the renderer from fetching a file it can't have.
 						access(path, constants.R_OK)
-							.then(() => stat(path))
+							.then(() => this.serves(path))
+							.then((served) => {
+								if (!served) throw new Error('Links outside the folder');
+								return stat(path);
+							})
 							.catch((error: unknown) => {
 								errors.push(reason(error));
 							})

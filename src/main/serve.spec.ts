@@ -22,10 +22,18 @@ beforeAll(async () => {
 		files: [
 			{ name: 'DSC_1.JPG', kind: 'jpeg', width: 60, height: 40 },
 			{ name: 'DSC_1.NEF', kind: 'raw', width: 60, height: 40 },
-			{ name: 'notes.txt', kind: 'text' }
+			{ name: 'notes.txt', kind: 'text' },
+			{ name: 'LINK_IN.JPG', kind: 'symlink', target: 'DSC_1.JPG' },
+			{ name: 'LINK_OUT.JPG', kind: 'symlink', target: '../secret.JPG' },
+			{ name: 'GONE.JPG', kind: 'symlink', target: '../gone.JPG' }
 		]
 	});
-	await writeFixture(base, { files: [{ name: 'secret.JPG', kind: 'text' }] });
+	await writeFixture(base, {
+		files: [
+			{ name: 'secret.JPG', kind: 'jpeg', width: 60, height: 40 },
+			{ name: 'gone.JPG', kind: 'jpeg', width: 60, height: 40 }
+		]
+	});
 	folder = new Folder(photos, await listItems(photos), {
 		exiftool,
 		cache: new PreviewCache(cacheDir, 10_000_000),
@@ -61,6 +69,30 @@ describe('servedPath', () => {
 
 		// Assert
 		expect(served).toEqual([undefined, undefined, undefined, undefined]);
+	});
+
+	it('should serve a symlinked photo only when its target is inside the folder', async () => {
+		// Act
+		const [inside, outside] = await Promise.all(
+			['LINK_IN.JPG', 'LINK_OUT.JPG'].map((name) =>
+				servedPath(url({ path: join(photos, name) }), folder, cacheDir)
+			)
+		);
+
+		// Assert
+		expect(inside).toBe(join(photos, 'LINK_IN.JPG'));
+		expect(outside).toBeUndefined();
+	});
+
+	it('should serve nothing for a listed photo that has since gone', async () => {
+		// Arrange
+		await rm(join(base, 'gone.JPG'));
+
+		// Act
+		const path = await servedPath(url({ path: join(photos, 'GONE.JPG') }), folder, cacheDir);
+
+		// Assert
+		expect(path).toBeUndefined();
 	});
 
 	it("should serve a RAW's preview from the cache and nothing for an unknown photo", async () => {
@@ -107,6 +139,18 @@ describe('servedPath', () => {
 
 		// Assert
 		expect(path).toBeUndefined();
+	});
+});
+
+describe('Folder.prepare', () => {
+	it('should give a photo linked outside the folder no URL, only an error', async () => {
+		// Act
+		const prepared = await folder.prepare('link_out');
+
+		// Assert
+		expect(prepared.jpeg).toBeUndefined();
+		expect(prepared.meta).toEqual({});
+		expect(prepared.error).toBe('Links outside the folder');
 	});
 });
 

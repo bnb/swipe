@@ -161,13 +161,13 @@ describe('listFiles', () => {
 });
 
 describe('Folder.serves', () => {
-	it('should serve exactly the photo files it listed', () => {
+	it('should serve exactly the photo files it listed', async () => {
 		// Assert
-		expect(folder.serves(join(photos, 'DSC_0001.JPG'))).toBe(true);
-		expect(folder.serves(join(photos, 'dsc_0001.nef'))).toBe(true);
-		expect(folder.serves(join(photos, 'notes.txt'))).toBe(false);
-		expect(folder.serves(join(photos, '..', 'outside.JPG'))).toBe(false);
-		expect(folder.serves('/etc/hosts')).toBe(false);
+		expect(await folder.serves(join(photos, 'DSC_0001.JPG'))).toBe(true);
+		expect(await folder.serves(join(photos, 'dsc_0001.nef'))).toBe(true);
+		expect(await folder.serves(join(photos, 'notes.txt'))).toBe(false);
+		expect(await folder.serves(join(photos, '..', 'outside.JPG'))).toBe(false);
+		expect(await folder.serves('/etc/hosts')).toBe(false);
 	});
 });
 
