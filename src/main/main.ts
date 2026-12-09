@@ -14,7 +14,7 @@ import {
 import started from 'electron-squirrel-startup';
 import type { DecisionRecord, MenuAction, MoveFolders, Settings } from '../shared/types.ts';
 import { PreviewCache } from './cache.ts';
-import { createExifTool } from './exif.ts';
+import { createExifTool, ExifQueue } from './exif.ts';
 import { Indexer } from './index/indexer.ts';
 import { emit, initLog } from './log.ts';
 import { Shoot } from './shoot.ts';
@@ -42,6 +42,8 @@ const exiftool = createExifTool(
 		? join(process.resourcesPath, ...vendored)
 		: join(app.getAppPath(), 'node_modules', ...vendored)
 );
+const exif = new ExifQueue(exiftool);
+void exif.warm();
 const cache = new PreviewCache(join(userData, 'previews'), 2 * 1024 ** 3);
 const store = new Store(userData, (error, file) => emit({ store: { file } }, error));
 
@@ -70,6 +72,7 @@ const indexer = new Indexer(() =>
 const shoot = new Shoot({
 	store,
 	exiftool,
+	exif,
 	cache,
 	urls: { urlFor, previewUrlFor },
 	journals: join(userData, 'moves'),
@@ -89,6 +92,13 @@ ipcMain.handle('pick-folder', async () => {
 });
 ipcMain.handle('open-folder', (_event, path: string) => shoot.open(path));
 ipcMain.handle('prepare', (_event, path: string, id: string) => shoot.current(path).prepare(id));
+ipcMain.handle('raw-preview', (_event, path: string, id: string) =>
+	shoot.current(path).rawPreview(id)
+);
+ipcMain.handle('meta', (_event, path: string, id: string) => shoot.current(path).meta(id));
+ipcMain.on('focus', (_event, path: string, ids: string[]) => {
+	if (shoot.folder?.path === path) exif.focus(ids);
+});
 ipcMain.handle(
 	'decide',
 	async (_event, path: string, id: string, record: Omit<DecisionRecord, 'meta'> | null) => {

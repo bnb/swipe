@@ -86,6 +86,8 @@ export class Culler {
 	lastActive = $state(0);
 	/** Bumped whenever a picture finishes loading, so the view redraws. */
 	version = $state(0);
+	/** Bumped whenever a photo's metadata arrives, apart from `version` so the view doesn't redraw. */
+	metaVersion = $state(0);
 	/** The latest paint timings, newest last. */
 	paints = $state.raw<Paint[]>([]);
 	#paintCount = 0;
@@ -148,9 +150,9 @@ export class Culler {
 
 	/** Metadata for the photo at the cursor, once it has been read. */
 	get currentMeta(): ItemMeta | undefined {
-		void this.version;
+		void this.metaVersion;
 		const item = this.current;
-		return item && this.cache?.prepared(item.id)?.meta;
+		return item && this.cache?.meta(item.id);
 	}
 
 	get pace(): number {
@@ -259,6 +261,7 @@ export class Culler {
 			folder: folder.path,
 			settings: this.settings.prefetch,
 			onChange: () => this.version++,
+			onMeta: () => this.metaVersion++,
 			box: this.box,
 			concurrency: 4,
 			decode,
@@ -300,7 +303,7 @@ export class Culler {
 		if (!item || !path || this.showStats) return;
 		const now = Date.now();
 		const record = { decision, at: now, ms: Math.round(performance.now() - this.#shownAt) };
-		const meta = this.cache?.prepared(item.id)?.meta ?? {};
+		const meta = this.cache?.meta(item.id) ?? {};
 		const before = own(this.session.decisions, item.id);
 		this.session = decide(this.session, item.id, { ...record, meta });
 		this.#save(path, item.id, record, before);
@@ -488,8 +491,7 @@ export class Culler {
 		// A photo decided before its metadata was read gets it now that it's known.
 		const decisions = Object.fromEntries(
 			Object.entries(this.session.decisions).map(([id, record]) => {
-				const meta =
-					Object.keys(record.meta).length > 0 ? record.meta : this.cache?.prepared(id)?.meta;
+				const meta = Object.keys(record.meta).length > 0 ? record.meta : this.cache?.meta(id);
 				return [id, meta ? { ...record, meta } : record];
 			})
 		);

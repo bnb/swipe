@@ -116,21 +116,6 @@ describe('Store.setDecision', () => {
 		expect(Object.keys(data.decisions)).toEqual(['__proto__']);
 	});
 
-	it('should apply decisions in call order when an earlier one resolves later', async () => {
-		// Arrange: a decision still waiting on its photo's metadata, then the undo that reverts it.
-		const store = open();
-		const slow = Promise.withResolvers<DecisionRecord>();
-		const decided = store.setDecision('/p', 'dsc_1', slow.promise);
-		const undone = store.setDecision('/p', 'dsc_1', null);
-
-		// Act
-		slow.resolve(record('hot'));
-		await Promise.all([decided, undone]);
-
-		// Assert
-		expect((await store.folder('/p')).decisions).toEqual({});
-	});
-
 	it('should say when a decision reached the disk, and when it could not', async () => {
 		// Arrange: one store can write; the other's folders folder is taken by a file.
 		const good = open();
@@ -147,34 +132,32 @@ describe('Store.setDecision', () => {
 		await expect(blocked.saved('/p')).rejects.toThrow(/ENOTDIR|EEXIST/);
 		expect(errors).not.toHaveLength(0);
 	});
+});
 
-	it('should keep applying decisions after one fails', async () => {
+describe('Store.addMeta', () => {
+	it('should add metadata to the decision it was read for', async () => {
 		// Arrange
 		const store = open();
-		const failed = store.setDecision('/p', 'dsc_1', Promise.reject(new Error('unreadable')));
+		await store.setDecision('/p', 'dsc_1', record('hot'));
 
 		// Act
-		const data = await store.setDecision('/p', 'dsc_2', record('not'));
+		const data = await store.addMeta('/p', 'dsc_1', 1, { camera: 'NIKON Z 6' });
 
 		// Assert
-		await expect(failed).rejects.toThrow('unreadable');
-		expect(Object.keys(data.decisions)).toEqual(['dsc_2']);
+		expect(data.decisions.dsc_1.meta).toEqual({ camera: 'NIKON Z 6' });
 	});
 
-	it('should save a decision still waiting on metadata when flushed', async () => {
+	it('should leave a decision taken back or made again since alone', async () => {
 		// Arrange
 		const store = open();
-		const slow = Promise.withResolvers<DecisionRecord>();
-		void store.setDecision('/p', 'dsc_1', slow.promise);
+		await store.setDecision('/p', 'again', { ...record('not'), at: 2 });
 
 		// Act
-		const flushed = store.flush();
-		slow.resolve(record('super'));
-		await flushed;
+		await store.addMeta('/p', 'undone', 1, { camera: 'NIKON Z 6' });
+		const data = await store.addMeta('/p', 'again', 1, { camera: 'NIKON Z 6' });
 
 		// Assert
-		const [data] = await open().allFolders();
-		expect(data.decisions.dsc_1.decision).toBe('super');
+		expect(data.decisions).toEqual({ again: { ...record('not'), at: 2 } });
 	});
 });
 

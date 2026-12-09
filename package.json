@@ -73,6 +73,7 @@
     "electron-squirrel-startup": "^1.0.1",
     "evlog": "^2.39.0",
     "exiftool-vendored": "^39.5.0",
+    "image-size": "^2.3.0",
     "write-file-atomic": "^8.0.0"
   }
 }

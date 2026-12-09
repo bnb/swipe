@@ -36,15 +36,15 @@ export interface ImageSource {
 	/** Display size after EXIF orientation, when known. */
 	width?: number;
 	height?: number;
+	/** An EXIF orientation to turn the picture by when drawing it, one it doesn't carry itself. */
+	orientation?: number;
 }
 
-/** The result of getting one item ready to show. */
+/** What the window needs to show an item's JPEG, worked out without exiftool. */
 export interface Prepared {
 	id: string;
-	meta: ItemMeta;
 	jpeg?: ImageSource;
-	/** The RAW's embedded preview. `null` when the RAW has none. */
-	raw?: ImageSource | null;
+	/** Why there's no JPEG to show, when there should be. */
 	error?: string;
 }
 
@@ -151,6 +151,11 @@ export interface SwipeApi {
 	pickFolder(): Promise<string | undefined>;
 	openFolder(path: string): Promise<OpenResult>;
 	prepare(folder: string, id: string): Promise<Prepared>;
+	/** An item's RAW preview; null when the RAW has none. */
+	rawPreview(folder: string, id: string): Promise<ImageSource | null>;
+	meta(folder: string, id: string): Promise<ItemMeta>;
+	/** Which items exiftool should read first: the prefetch window, from the cursor out. */
+	focus(folder: string, ids: string[]): void;
 	decide(folder: string, id: string, record: Omit<DecisionRecord, 'meta'> | null): Promise<void>;
 	exportRatings(folder: string): Promise<ExportResult>;
 	previewMove(folder: string, folders: MoveFolders): Promise<MovePreview>;

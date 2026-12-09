@@ -19,6 +19,7 @@ import type {
 	OpenResult
 } from '../shared/types.ts';
 import type { PreviewCache } from './cache.ts';
+import type { ExifQueue } from './exif.ts';
 import { exportRatings } from './export.ts';
 import { Folder, type FolderDeps } from './folder.ts';
 import { listFiles, listItems, packageExtensions } from './index/list.ts';
@@ -29,6 +30,7 @@ import type { Store } from './store.ts';
 export interface ShootDeps {
 	store: Store;
 	exiftool: ExifTool;
+	exif: ExifQueue;
 	cache: PreviewCache;
 	urls: Pick<FolderDeps, 'urlFor' | 'previewUrlFor'>;
 	/** Where move journals live. */
@@ -61,6 +63,8 @@ export class Shoot {
 	#work: Promise<unknown> = Promise.resolve();
 	/** Settles once the open folder is listed whole. */
 	#listing: Promise<void> = Promise.resolve();
+	/** Settles once metadata for every decision so far is saved with it. */
+	#describing: Promise<unknown> = Promise.resolve();
 	#notices: Notice[] = [];
 
 	constructor(deps: ShootDeps) {
@@ -182,12 +186,18 @@ export class Shoot {
 
 	/**
 	 * Records a decision, and resolves once it's on disk, so the window can take back one that
-	 * never gets there.
+	 * never gets there. Its photo's metadata is added once exiftool has read it, so saving never
+	 * waits on exiftool.
 	 */
 	decide(path: string, id: string, record: Omit<DecisionRecord, 'meta'> | null): Promise<void> {
 		const folder = this.current(path);
-		const full = record && folder.meta(id).then((meta) => ({ ...record, meta }));
-		return this.deps.store.setDecision(path, id, full).then(() => this.deps.store.saved(path));
+		const { store } = this.deps;
+		const saved = store.setDecision(path, id, record && { ...record, meta: {} });
+		if (record) {
+			const described = folder.meta(id).then((meta) => store.addMeta(path, id, record.at, meta));
+			this.#describing = Promise.allSettled([this.#describing, described]);
+		}
+		return saved.then(() => store.saved(path));
 	}
 
 	/** Runs one export or move at a time, so quitting can wait for whichever is under way. */
@@ -197,9 +207,12 @@ export class Shoot {
 		return run;
 	}
 
-	/** Resolves once the open folder is listed and watched, and no export or move is running. */
+	/**
+	 * Resolves once the open folder is listed and watched, decisions have their metadata, and no
+	 * export or move is running.
+	 */
 	idle(): Promise<unknown> {
-		return Promise.all([this.#listing, this.#work]);
+		return Promise.all([this.#listing, this.#describing, this.#work]);
 	}
 
 	exportRatings(path: string): Promise<ExportResult> {
@@ -208,8 +221,8 @@ export class Shoot {
 
 	async #export(path: string): Promise<ExportResult> {
 		const begin = performance.now();
-		// Every photo is listed and decisions still waiting on metadata land first, so the last key
-		// press before export counts.
+		// Every photo is listed and every decision lands first, so the last key press before export
+		// counts.
 		await this.#listing;
 		const folder = this.current(path);
 		await this.deps.store.flush();

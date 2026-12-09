@@ -5,7 +5,7 @@ import writeFileAtomic from 'write-file-atomic';
 import { defaultPrefetch } from '../shared/prefetch.ts';
 import { defaultMoveFolders } from '../shared/move-plan.ts';
 import { own, setOwn } from '../shared/session.ts';
-import type { DecisionRecord, Decisions, Settings } from '../shared/types.ts';
+import type { DecisionRecord, Decisions, ItemMeta, Settings } from '../shared/types.ts';
 
 export interface FolderData {
 	path: string;
@@ -47,7 +47,6 @@ export class Store {
 	/** Each file's latest write, kept after it lands so a caller can still ask how it went. */
 	#saves = new Map<string, PromiseWithResolvers<void>>();
 	#writes = new Set<Promise<void>>();
-	#decisions: Promise<unknown> = Promise.resolve();
 
 	readonly dir: string;
 	/**
@@ -147,24 +146,22 @@ export class Store {
 		return data;
 	}
 
-	/**
-	 * Decisions land in the order they were made, even when one is still waiting on its photo's
-	 * metadata: otherwise an undo could be overtaken by the decision it reverts.
-	 */
-	setDecision(
-		path: string,
-		id: string,
-		record: DecisionRecord | null | Promise<DecisionRecord | null>
-	): Promise<FolderData> {
-		const applied = this.#decisions.then(async () => {
-			const resolved = await record;
-			return this.updateFolder(path, (data) => {
-				if (resolved) setOwn(data.decisions, id, resolved);
-				else delete data.decisions[id];
-			});
+	setDecision(path: string, id: string, record: DecisionRecord | null): Promise<FolderData> {
+		return this.updateFolder(path, (data) => {
+			if (record) setOwn(data.decisions, id, record);
+			else delete data.decisions[id];
 		});
-		this.#decisions = applied.catch(() => undefined);
-		return applied;
+	}
+
+	/**
+	 * Adds metadata read after a decision was saved, unless that decision was taken back or made
+	 * again since.
+	 */
+	addMeta(path: string, id: string, at: number, meta: ItemMeta): Promise<FolderData> {
+		return this.updateFolder(path, (data) => {
+			const record = own(data.decisions, id);
+			if (record?.at === at) record.meta = meta;
+		});
 	}
 
 	/** Every folder ever culled, for all-time stats. */
@@ -224,7 +221,6 @@ export class Store {
 
 	/** Writes everything pending now. Call before quitting. */
 	async flush(): Promise<void> {
-		await this.#decisions;
 		for (const [file, pending] of this.#timers) this.#write(file, pending);
 		await Promise.all(this.#writes);
 	}

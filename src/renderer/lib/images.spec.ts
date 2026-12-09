@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { Item, Prepared } from '../../shared/types.ts';
+import type { ImageSource, Item } from '../../shared/types.ts';
 import type { Decode } from './decoders.ts';
-import { fit } from './fit.ts';
+import { fit, orient, quarterTurn } from './fit.ts';
 import { ImageCache, primaryVariant, type ImageCacheOptions } from './images.ts';
 
 interface FakeBitmap {
@@ -47,21 +47,38 @@ function fakeDecoder(fail?: (url: string) => string | undefined) {
 	return { decode, bitmaps };
 }
 
-function cache(overrides: Partial<ImageCacheOptions> = {}, prepared?: (id: string) => Prepared) {
+/** What main has for a photo: its JPEG, its RAW preview (null for none), or why neither. */
+interface Pictures {
+	jpeg?: ImageSource;
+	raw?: ImageSource | null;
+	error?: string;
+}
+
+function cache(overrides: Partial<ImageCacheOptions> = {}, pictures?: (id: string) => Pictures) {
 	const decoder = fakeDecoder();
+	const picturesOf = (id: string): Pictures =>
+		pictures?.(id) ?? {
+			jpeg: { url: `swipe://photo/${id}.jpg`, width: 4000, height: 3000 },
+			raw: { url: `swipe://preview/${id}.jpg`, width: 1616, height: 1080 }
+		};
 	const options: ImageCacheOptions = {
 		api: {
-			prepare: async (_folder, id) =>
-				prepared?.(id) ?? {
-					id,
-					meta: {},
-					jpeg: { url: `swipe://photo/${id}.jpg`, width: 4000, height: 3000 },
-					raw: { url: `swipe://preview/${id}.jpg`, width: 1616, height: 1080 }
-				}
+			prepare: async (_folder, id) => {
+				const { jpeg, error } = picturesOf(id);
+				return { id, jpeg, error };
+			},
+			rawPreview: async (_folder, id) => {
+				const { raw, error } = picturesOf(id);
+				if (raw === undefined) throw new Error(error ?? 'Unreadable');
+				return raw;
+			},
+			meta: async (_folder, id) => ({ camera: `camera of ${id}` }),
+			focus: () => undefined
 		},
 		folder: '/card',
 		settings,
 		onChange: () => undefined,
+		onMeta: () => undefined,
 		box: () => box,
 		concurrency: 4,
 		decode: decoder.decode,
@@ -135,8 +152,6 @@ describe('ImageCache', () => {
 		}));
 		const preview = { width: 200, height: 150 };
 		const { images } = cache({ maxBytes: 8 * 200 * 150 * 4 }, (id) => ({
-			id,
-			meta: {},
 			raw: { url: `swipe://preview/${id}.jpg`, ...preview }
 		}));
 		images.focus(list, 0, false);
@@ -234,10 +249,10 @@ describe('ImageCache', () => {
 		const decoder = fakeDecoder((url) => (url.includes('p1') ? 'Unreadable' : undefined));
 		const { images } = cache({ decode: decoder.decode }, (id) =>
 			id === 'p2'
-				? { id, meta: {}, raw: null }
+				? { raw: null }
 				: id === 'p3'
-					? { id, meta: {}, error: 'Not a photo' }
-					: { id, meta: {}, jpeg: { url: `swipe://photo/${id}.jpg` } }
+					? { error: 'Not a photo' }
+					: { jpeg: { url: `swipe://photo/${id}.jpg` } }
 		);
 		const list = [...items(2), { id: 'p2', name: 'P2', raw: 'P2.ARW' }, ...items(4).slice(3)];
 		list.push({ id: 'p4', name: 'P4' });
@@ -256,17 +271,15 @@ describe('ImageCache', () => {
 
 	it('should report a failed prepare as the picture error', async () => {
 		// Arrange
-		const { images } = cache({
-			api: { prepare: () => Promise.reject(new Error('exiftool died')) }
-		});
+		const { images } = cache();
+		images.options.api.prepare = () => Promise.reject(new Error('main went away'));
 
 		// Act
 		images.focus(items(1), 0, false);
 		await settle();
 
 		// Assert
-		expect(images.get('p0', 'jpeg')).toEqual({ state: 'error', reason: 'Error: exiftool died' });
-		expect(images.prepared('p0')?.error).toBe('Error: exiftool died');
+		expect(images.get('p0', 'jpeg')).toEqual({ state: 'error', reason: 'main went away' });
 	});
 
 	it('should report a decoder that throws something other than an Error', async () => {
@@ -290,13 +303,16 @@ describe('ImageCache', () => {
 
 		// Act
 		images.forget([list[0], { ...list[1], raw: undefined }]);
+		images.focus(list, 0, false);
+		await settle();
 
 		// Assert
-		expect(images.prepared('p0')).toBeDefined();
-		expect(images.prepared('p1')).toBeUndefined();
-		expect(images.prepared('p2')).toBeUndefined();
-		expect(images.get('p1', 'jpeg')).toBeUndefined();
-		expect(bitmaps.find((bitmap) => bitmap.url.endsWith('/p1.jpg'))?.closed).toBe(true);
+		const decoded = (id: string) =>
+			bitmaps.filter((bitmap) => bitmap.url.endsWith(`photo/${id}.jpg`));
+		expect(decoded('p0')).toHaveLength(1);
+		expect(decoded('p1')).toHaveLength(2);
+		expect(decoded('p1')[0].closed).toBe(true);
+		expect(images.get('p1', 'jpeg')?.state).toBe('ready');
 	});
 
 	it('should let a picture still loading finish when its photo is forgotten', async () => {
@@ -320,6 +336,68 @@ describe('ImageCache', () => {
 
 		// Assert
 		expect(images.get('p0', 'jpeg')?.state).toBe('ready');
+	});
+
+	it('should read metadata across the window and say when each arrives', async () => {
+		// Arrange
+		let arrived = 0;
+		const { images } = cache({ onMeta: () => arrived++ });
+
+		// Act
+		images.focus(items(3), 0, false);
+		await settle();
+
+		// Assert
+		expect(images.meta('p2')).toEqual({ camera: 'camera of p2' });
+		expect(arrived).toBe(3);
+	});
+
+	it('should know no metadata for a photo main could not read', async () => {
+		// Arrange
+		const { images } = cache();
+		images.options.api.meta = () => Promise.reject(new Error('main went away'));
+
+		// Act
+		images.focus(items(1), 0, false);
+		await settle();
+
+		// Assert
+		expect(images.meta('p0')).toBeUndefined();
+	});
+
+	it('should tell main which photos come first, in the order the window wants them', () => {
+		// Arrange
+		const told: string[][] = [];
+		const { images } = cache({ settings: { ahead: 2, behind: 1, rawAhead: 0, rawBehind: 0 } });
+		images.options.api.focus = (_folder, ids) => told.push(ids);
+
+		// Act
+		images.focus(items(6), 2, false);
+
+		// Assert
+		expect(told).toEqual([['p2', 'p3', 'p4', 'p1']]);
+	});
+
+	it("should pass a RAW preview's orientation on to the decoder", async () => {
+		// Arrange
+		const asked: (number | undefined)[] = [];
+		const decoder = fakeDecoder();
+		const { images } = cache(
+			{
+				decode: (request) => {
+					asked.push(request.orientation);
+					return decoder.decode(request);
+				}
+			},
+			(id) => ({ raw: { url: `swipe://preview/${id}.jpg`, orientation: 6 } })
+		);
+
+		// Act
+		images.focus([{ id: 'p0', name: 'P0', raw: 'P0.ARW' }], 0, false);
+		await settle();
+
+		// Assert
+		expect(asked).toEqual([6]);
 	});
 
 	it('should close everything and stop updating once disposed', async () => {
@@ -360,3 +438,40 @@ describe('fit', () => {
 		expect(fit({}, box)).toEqual({});
 	});
 });
+
+describe('orient', () => {
+	it('should turn a picture stored on its side so its top left lands top right', () => {
+		// Act
+		const transform = orient(6, 400, 600);
+
+		// Assert: the stored top left (0, 0) and top right (600, 0).
+		expect(apply(transform, [0, 0])).toEqual([400, 0]);
+		expect(apply(transform, [600, 0])).toEqual([400, 600]);
+	});
+
+	it.each([1, 2, 3, 4, 5, 6, 7, 8, undefined])(
+		'should map orientation %s onto exactly the canvas',
+		(orientation) => {
+			// Arrange
+			const [width, height] = [400, 600];
+			const stored = quarterTurn(orientation) ? [height, width] : [width, height];
+
+			// Act
+			const transform = orient(orientation, width, height);
+			const corners = [
+				[0, 0],
+				[stored[0], 0],
+				[0, stored[1]],
+				[stored[0], stored[1]]
+			].map((point) => apply(transform, point).join(','));
+
+			// Assert
+			expect(corners.toSorted()).toEqual(['0,0', '0,600', '400,0', '400,600']);
+		}
+	);
+});
+
+/** Where a canvas transform puts a point. */
+function apply([a, b, c, d, e, f]: number[], [x, y]: number[]): number[] {
+	return [a * x + c * y + e, b * x + d * y + f];
+}

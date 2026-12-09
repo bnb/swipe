@@ -1,6 +1,13 @@
 import { BinaryField, type Tags } from 'exiftool-vendored';
-import { describe, expect, it } from 'vitest';
-import { displaySize, largestPreviewTag, toMeta } from './exif.ts';
+import { afterAll, describe, expect, it } from 'vitest';
+import { testExifTool } from '../../test/exiftool.ts';
+import { displaySize, ExifQueue, largestPreviewTag, toMeta, type ExifWork } from './exif.ts';
+
+const exiftool = testExifTool();
+
+afterAll(async () => {
+	await exiftool.end();
+});
 
 describe('largestPreviewTag', () => {
 	it('should pick the embedded JPEG with the most bytes', () => {
@@ -107,8 +114,100 @@ describe('toMeta', () => {
 	});
 });
 
+describe('ExifQueue', () => {
+	it('should run what is nearest the cursor first', async () => {
+		// Arrange
+		const { queue, order, run, release } = oneAtATime();
+		queue.focus(['b', 'c', 'a']);
+		const done = [run('a'), run('c'), run('b')];
+
+		// Act
+		await release();
+		await Promise.all(done);
+
+		// Assert
+		expect(order).toEqual(['b:picture', 'c:picture', 'a:picture']);
+	});
+
+	it('should read pictures before metadata', async () => {
+		// Arrange
+		const { queue, order, run, release } = oneAtATime();
+		queue.focus(['a', 'b']);
+		const done = [run('a', 'meta'), run('b', 'picture')];
+
+		// Act
+		await release();
+		await Promise.all(done);
+
+		// Assert
+		expect(order).toEqual(['b:picture', 'a:meta']);
+	});
+
+	it('should run photos the cursor left behind in the order they were asked for', async () => {
+		// Arrange
+		const { queue, order, run, release } = oneAtATime();
+		queue.focus(['elsewhere']);
+		const done = [run('p'), run('q')];
+
+		// Act
+		await release();
+		await Promise.all(done);
+
+		// Assert
+		expect(order).toEqual(['p:picture', 'q:picture']);
+	});
+
+	it('should pass on a failure and carry on with the next call', async () => {
+		// Arrange
+		const { queue, order, run, release } = oneAtATime();
+		const failed = queue
+			.run('bad', 'picture', () => Promise.reject(new Error('unreadable')))
+			.then(
+				() => 'ran',
+				(error: Error) => error.message
+			);
+		const next = run('good');
+
+		// Act
+		await release();
+
+		// Assert
+		expect(await failed).toBe('unreadable');
+		await next;
+		expect(order).toEqual(['good:picture']);
+	});
+
+	it('should start exiftool ahead of the first photo', async () => {
+		// Arrange
+		const queue = new ExifQueue(exiftool);
+
+		// Act
+		const warmed = queue.warm();
+
+		// Assert
+		await expect(warmed).resolves.toBeUndefined();
+	});
+});
+
 // Helpers
 
 function binary(bytes: number): BinaryField {
 	return new BinaryField(bytes, `(Binary data ${bytes} bytes, use -b option to extract)`);
+}
+
+/** A queue with one slot, held by a first call until `release`, recording what runs after. */
+function oneAtATime() {
+	const queue = new ExifQueue(exiftool, 1);
+	const order: string[] = [];
+	const gate = Promise.withResolvers<void>();
+	const first = queue.run('first', 'picture', () => gate.promise);
+	const run = (id: string, work: ExifWork = 'picture') =>
+		queue.run(id, work, async () => {
+			order.push(`${id}:${work}`);
+		});
+	const release = async () => {
+		gate.resolve();
+		await first;
+	};
+	return { queue, order, run, release };
 }

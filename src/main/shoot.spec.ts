@@ -7,6 +7,7 @@ import type { FolderItems, Item } from '../shared/types.ts';
 import { testExifTool } from '../../test/exiftool.ts';
 import { writeFixture } from '../../test/fixtures/generate.ts';
 import { PreviewCache } from './cache.ts';
+import { ExifQueue } from './exif.ts';
 import { indexFolder } from './index/list.ts';
 import { Journal } from './move.ts';
 import { Shoot, type ShootDeps } from './shoot.ts';
@@ -330,6 +331,23 @@ describe('Shoot.recover', () => {
 	});
 });
 
+describe('Shoot.decide', () => {
+	it("should save a decision at once and add its photo's metadata once read", async () => {
+		// Arrange
+		await shoot.open(photos);
+
+		// Act
+		await shoot.decide(photos, 'dsc_0001', { decision: 'hot', at: 1, ms: 1 });
+		const saved = (await shoot.deps.store.folder(photos)).decisions.dsc_0001;
+		await shoot.idle();
+
+		// Assert
+		expect(saved.decision).toBe('hot');
+		expect(saved.meta).toMatchObject({ width: 120, height: 80 });
+		expect(saved.meta.jpegBytes).toBeGreaterThan(0);
+	});
+});
+
 describe('Shoot.exportRatings', () => {
 	it('should wait for the whole folder to be listed, so photos listed late get theirs too', async () => {
 		// Arrange: both photos were decided last time.
@@ -390,6 +408,7 @@ function make(index: ShootDeps['index'] = indexFolder): Shoot {
 	return new Shoot({
 		store,
 		exiftool,
+		exif: new ExifQueue(exiftool),
 		cache: new PreviewCache(join(base, 'previews'), 10_000_000),
 		urls: { urlFor: (path) => path, previewUrlFor: (id) => id },
 		journals: join(base, 'moves'),

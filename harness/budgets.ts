@@ -12,7 +12,7 @@ export interface Budget {
 export const budgets = {
 	firstPaintColdMs: {
 		limit: 250,
-		enforce: false,
+		enforce: true,
 		what: 'open to first photo painted, empty preview cache'
 	},
 	firstPaintWarmMs: {
@@ -22,7 +22,7 @@ export const budgets = {
 	},
 	firstPaintDecidedMs: {
 		limit: 250,
-		enforce: false,
+		enforce: true,
 		what: 'open to first photo painted, 90% decided'
 	},
 	listReadyMs: { limit: 1000, enforce: false, what: 'whole folder listed and in the window' },
