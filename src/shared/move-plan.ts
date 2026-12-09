@@ -53,12 +53,16 @@ const safeRelative = (path: string) =>
 
 const dirOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
 const baseOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
+const under = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
+
+/** The AppleDouble file (`._name`) macOS keeps a file's metadata in on exFAT, FAT and the like. */
+const appleDoubleOf = (path: string) => under(dirOf(path), `._${baseOf(path)}`);
 
 /**
  * What moving decided photos into their decision's folder would do. Each photo moves whole:
- * JPEG, RAW and sidecars, including the .xmp the move writes first. Its subfolders come along
- * under the decision folder. Undecided photos and ones already in place stay. Two photos that
- * would land on the same name (folders on macOS ignore
+ * JPEG, RAW and sidecars, including the .xmp the move writes first, and their AppleDouble files.
+ * Its subfolders come along under the decision folder. Undecided photos and ones already in place
+ * stay. Two photos that would land on the same name (folders on macOS ignore
  * case) can't both move, so the later one is skipped. Files already sitting at a target are
  * found when the move runs, which never overwrites.
  */
@@ -115,6 +119,13 @@ export function planMoves(
 			if (from !== item.jpeg && from !== item.raw) file.optional = true;
 			return file;
 		});
+		// AppleDouble files go last: on macOS, copying a photo onto exFAT can make one for it, which
+		// this one then replaces. They change with any metadata write, so size and time aren't kept.
+		for (const from of byName.values()) {
+			const appleDouble = appleDoubleOf(from);
+			if (info(appleDouble))
+				files.push({ from: appleDouble, to: `${into}/${baseOf(appleDouble)}`, optional: true });
+		}
 		// Listed paths never climb out of the folder; a plan that does is refused, not trusted.
 		if ([...byName.values()].some((path) => !safeRelative(path))) {
 			plan.skipped.push({ name: item.name, reason: `${item.name} is outside the folder` });

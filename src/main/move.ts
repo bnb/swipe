@@ -21,7 +21,7 @@ import {
 	unlink,
 	utimes
 } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import writeFileAtomic from 'write-file-atomic';
 import type { PlannedMove } from '../shared/move-plan.ts';
 import { confined } from './confine.ts';
@@ -204,6 +204,13 @@ export async function runBatch(journal: Journal, options: RunOptions = {}): Prom
 			await skip('changed', changed);
 			continue;
 		}
+		// On exFAT, macOS writes a photo's AppleDouble file itself as the photo lands. So whether one is
+		// there is settled before anything is placed, and one that turns up after is replaced.
+		const appleDoubles = new Set<string>();
+		for (const file of move.files) {
+			if (basename(file.to).startsWith('._') && !(await lstat(at(file.to)).catch(() => undefined)))
+				appleDoubles.add(file.to);
+		}
 		const placed: string[] = [];
 		let problem: { kind: 'collision' | 'failed'; reason: string } | undefined;
 		for (const [fileIndex, file] of move.files.entries()) {
@@ -215,7 +222,8 @@ export async function runBatch(journal: Journal, options: RunOptions = {}): Prom
 				await access(dirname(at(file.from)), constants.W_OK);
 				await mkdir(dirname(at(file.to)), { recursive: true });
 				// Checked before the intent is logged, so recovery knows a target it finds was ours.
-				if (await lstat(at(file.to)).catch(() => undefined)) {
+				if (appleDoubles.has(file.to)) await rm(at(file.to), { force: true });
+				else if (await lstat(at(file.to)).catch(() => undefined)) {
 					problem = { kind: 'collision', reason: `${file.to} already exists` };
 					break;
 				}
@@ -296,12 +304,16 @@ async function place(fs: MoveFs, from: string, to: string): Promise<'link' | 'co
 		await symlink(resolve(dirname(from), await readlink(from)), to);
 		return 'symlink';
 	}
-	try {
-		await fs.link(from, to);
-		return 'link';
-	} catch (error) {
-		// Another volume, or one without hard links (exFAT and FAT cards) gets a copy instead.
-		if (errorCode(error) !== 'EXDEV' && errorCode(error) !== 'ENOTSUP') throw error;
+	// macOS refuses to link an AppleDouble file on exFAT with EPERM, not ENOTSUP, and it's small,
+	// so it's always copied.
+	if (!basename(from).startsWith('._')) {
+		try {
+			await fs.link(from, to);
+			return 'link';
+		} catch (error) {
+			// Another volume, or one without hard links (exFAT and FAT cards) gets a copy instead.
+			if (errorCode(error) !== 'EXDEV' && errorCode(error) !== 'ENOTSUP') throw error;
+		}
 	}
 	// Copy without overwriting, flush it to disk, and check every byte.
 	await fs.copyFile(from, to, constants.COPYFILE_EXCL);

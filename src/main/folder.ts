@@ -29,8 +29,8 @@ export const packageExtensions =
  * DCIM/100MSDCF) are included; a folder reached twice, through a link loop or two links to one
  * place, is read once. Symlinked files are followed wherever they point, since moving one moves
  * only the link. A symlinked folder is entered only if it resolves inside `root`: anything
- * listed may be moved, and files elsewhere are never the open folder's to move. Only the root
- * failing to read is an error.
+ * listed may be moved, and files elsewhere are never the open folder's to move. Hidden files
+ * and folders are skipped, except AppleDouble files. Only the root failing to read is an error.
  */
 export async function listFiles(root: string): Promise<string[]> {
 	const files: string[] = [];
@@ -46,13 +46,15 @@ export async function listFiles(root: string): Promise<string[]> {
 			return [];
 		});
 		for (const entry of entries) {
-			if (entry.name.startsWith('.')) continue;
+			// AppleDouble files (`._name`) are listed so a move takes them along; pairing skips them.
+			const appleDouble = entry.name.startsWith('._');
+			if (entry.name.startsWith('.') && !appleDouble) continue;
 			const child = relative ? `${relative}/${entry.name}` : entry.name;
 			const target = entry.isSymbolicLink()
 				? await stat(join(absolute, entry.name)).catch(() => undefined)
 				: entry;
 			if (target?.isFile()) files.push(child);
-			else if (target?.isDirectory() && !packageExtensions.test(entry.name)) {
+			else if (target?.isDirectory() && !appleDouble && !packageExtensions.test(entry.name)) {
 				const outside =
 					entry.isSymbolicLink() && !isWithin(rootReal, await realpath(join(absolute, entry.name)));
 				if (!outside) await visit(child);

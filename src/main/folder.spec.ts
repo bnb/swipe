@@ -91,7 +91,7 @@ describe('listItems', () => {
 });
 
 describe('listFiles', () => {
-	it('should walk card subfolders, follow symlinks once and skip app libraries', async () => {
+	it('should walk card subfolders, follow symlinks once and skip app libraries and hidden files', async () => {
 		// Arrange
 		const card = join(dir, 'card');
 		await writeFixture(card, {
@@ -102,7 +102,9 @@ describe('listFiles', () => {
 				{ name: 'linked.JPG', kind: 'symlink', target: 'DCIM/100MSDCF/DSC_0001.JPG' },
 				{ name: 'broken.JPG', kind: 'symlink', target: 'nowhere.JPG' },
 				{ name: 'Lightroom Library.lrlibrary/originals/X.ARW', kind: 'text' },
-				{ name: '.Trashes/old.JPG', kind: 'text' }
+				{ name: '.Trashes/old.JPG', kind: 'text' },
+				{ name: 'DCIM/100MSDCF/._DSC_0001.JPG', kind: 'text' },
+				{ name: '._odd/DSC_0002.JPG', kind: 'text' }
 			]
 		});
 
@@ -110,7 +112,11 @@ describe('listFiles', () => {
 		const files = await listFiles(card);
 
 		// Assert
-		expect(files.toSorted()).toEqual(['DCIM/100MSDCF/DSC_0001.JPG', 'linked.JPG']);
+		expect(files.toSorted()).toEqual([
+			'DCIM/100MSDCF/._DSC_0001.JPG',
+			'DCIM/100MSDCF/DSC_0001.JPG',
+			'linked.JPG'
+		]);
 	});
 
 	it('should not enter a symlinked folder that leads outside the opened one', async () => {

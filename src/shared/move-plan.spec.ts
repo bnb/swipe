@@ -124,6 +124,24 @@ describe('planMoves', () => {
 		]);
 	});
 
+	it("should take each file's AppleDouble file along, last", () => {
+		// Arrange: a card from a Mac, where only the JPEG and the THM have metadata.
+		const items = [pair('DCIM/DSC_1', ['DCIM/DSC_1.THM'])];
+		const listed = new Set(['DCIM/._DSC_1.JPG', 'DCIM/._DSC_1.THM']);
+
+		// Act
+		const plan = planMoves(items, decisions({ 'dcim/dsc_1': 'hot' }), defaultMoveFolders, (path) =>
+			listed.has(path) ? { bytes: 4096, mtimeMs: 1 } : sizes(path)
+		);
+
+		// Assert
+		expect(plan.moves[0].files.slice(-2)).toEqual([
+			{ from: 'DCIM/._DSC_1.JPG', to: 'hot/DCIM/._DSC_1.JPG', optional: true },
+			{ from: 'DCIM/._DSC_1.THM', to: 'hot/DCIM/._DSC_1.THM', optional: true }
+		]);
+		expect(plan.summary.hot.bytes).toBe(36);
+	});
+
 	it('should refuse an item whose paths climb out of the folder', () => {
 		// Arrange
 		const crafted: Item = { id: 'x', name: 'x', jpeg: '../x.JPG', raw: '/etc/x.NEF' };
@@ -200,5 +218,6 @@ function decisions(choices: Record<string, Decision>): Record<string, DecisionRe
 }
 
 function sizes(path: string): FileInfo | undefined {
-	return path.endsWith('.xmp') ? undefined : { bytes: 12, mtimeMs: 1 };
+	const hidden = path.slice(path.lastIndexOf('/') + 1).startsWith('.');
+	return path.endsWith('.xmp') || hidden ? undefined : { bytes: 12, mtimeMs: 1 };
 }

@@ -15,7 +15,7 @@ import {
 	writeFile
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { defaultMoveFolders, planMoves } from '../shared/move-plan.ts';
 import type { Decision, DecisionRecord } from '../shared/types.ts';
@@ -292,6 +292,60 @@ describe('runBatch', () => {
 		expect((await lstat(join(root, 'hot/LINK.JPG'))).isSymbolicLink()).toBe(true);
 		expect(await readFile(join(root, 'hot/LINK.JPG'), 'utf8')).toBe('pixels');
 		expect(await readFile(join(root, 'elsewhere/real.JPG'), 'utf8')).toBe('pixels');
+	});
+
+	it('should take AppleDouble files along, replacing the empty ones the system made on the way', async () => {
+		// Arrange: a card from a Mac. On exFAT, macOS writes ._DSC_1.JPG itself as the copy lands.
+		await files({
+			'DSC_1.JPG': 'jpeg',
+			'._DSC_1.JPG': 'tags',
+			'DSC_1.NEF': 'raw',
+			'._DSC_1.NEF': 'more tags'
+		});
+		const before = await hashes();
+		// As measured on a real exFAT image: linking a photo fails with ENOTSUP, a ._ file with EPERM.
+		const exFat: MoveFs = {
+			link: (from) =>
+				Promise.reject(
+					Object.assign(new Error('not here'), {
+						code: basename(from).startsWith('._') ? 'EPERM' : 'ENOTSUP'
+					})
+				),
+			copyFile: async (from, to, mode) => {
+				await copyFile(from, to, mode);
+				if (!basename(to).startsWith('._'))
+					await writeFile(join(dirname(to), `._${basename(to)}`), '');
+			}
+		};
+
+		// Act
+		const outcome = await move({ dsc_1: 'hot' }, exFat);
+
+		// Assert
+		expect(outcome.moved).toHaveLength(1);
+		expect((await hashes()).hash).toEqual(
+			renamed(before, {
+				'DSC_1.JPG': 'hot/DSC_1.JPG',
+				'._DSC_1.JPG': 'hot/._DSC_1.JPG',
+				'DSC_1.NEF': 'hot/DSC_1.NEF',
+				'._DSC_1.NEF': 'hot/._DSC_1.NEF'
+			}).hash
+		);
+	});
+
+	it('should leave a photo whole when an AppleDouble file was at its target before the move', async () => {
+		// Arrange
+		await files({ 'DSC_1.JPG': 'jpeg', '._DSC_1.JPG': 'tags', 'hot/._DSC_1.JPG': 'not ours' });
+		const before = await hashes();
+
+		// Act
+		const outcome = await move({ dsc_1: 'hot' });
+
+		// Assert
+		expect(outcome.collisions).toEqual([
+			{ name: 'DSC_1', reason: 'hot/._DSC_1.JPG already exists' }
+		]);
+		expect(await hashes()).toEqual(before);
 	});
 });
 

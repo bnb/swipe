@@ -23,7 +23,7 @@ subfolders count too, so a card's `DCIM/100MSDCF` layout just works, and a folde
 decisions live in the app's data folder. nothing touches your photos until you ask:
 
 - export ratings writes an XMP sidecar next to each decided photo: super is 5 stars, hot 4, not is Lightroom's reject (-1). a photo that lost its decision since the last export gets its sidecar reset to 0. Lightroom reads these for RAWs, but ignores sidecars for JPEG-only photos and for DNGs (it reads ratings inside those files instead); Bridge, Capture One and darktable read them all.
-- move into folders writes the ratings, then moves each decided photo into `super/`, `hot/` or `not/` inside the folder (names are editable in the dialog), keeping its subfolders: `DCIM/100MSDCF/DSC_0001.JPG` goes to `hot/DCIM/100MSDCF/`, so same-named photos from two card folders both move. a photo moves whole: JPEG, RAW and any sidecar sharing its name, like `.xmp` or `.THM`. undecided photos stay. you see a dry run with counts and sizes first.
+- move into folders writes the ratings, then moves each decided photo into `super/`, `hot/` or `not/` inside the folder (names are editable in the dialog), keeping its subfolders: `DCIM/100MSDCF/DSC_0001.JPG` goes to `hot/DCIM/100MSDCF/`, so same-named photos from two card folders both move. a photo moves whole: JPEG, RAW, any sidecar sharing its name, like `.xmp` or `.THM`, and the `._` files a Mac leaves on exFAT cards. undecided photos stay. you see a dry run with counts and sizes first.
 
 moving is built to never lose a file:
 
