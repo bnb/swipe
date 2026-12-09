@@ -2,41 +2,59 @@ import type { DecodeRequest, DecodeResponse } from './decode.worker.ts';
 
 export type Decode = (request: Omit<DecodeRequest, 'id'>) => Promise<ImageBitmap>;
 
+interface Decoder {
+	worker: Worker;
+	pending: number;
+	served: number;
+}
+
 /**
  * Decodes in a few workers, each request going to the one with the fewest in flight. The pool
- * starts on first use and lasts as long as the window.
+ * starts on first use and lasts as long as the window. A worker is replaced after
+ * `retireAfter` pictures: a worker collects garbage too rarely to give back the bytes of the
+ * photos it read, and ending it is the one release that's certain.
  */
-export function decoderPool(size: number): Decode {
-	let workers: { worker: Worker; pending: number }[] | undefined;
+export function decoderPool(size: number, retireAfter = 8): Decode {
+	let decoders: Decoder[] | undefined;
 	const waiting = new Map<
 		number,
 		{ resolve: (bitmap: ImageBitmap) => void; reject: (error: Error) => void }
 	>();
 	let next = 0;
+	const hire = (decoder: Decoder) => {
+		const worker = new Worker(new URL('decode.worker.ts', import.meta.url), { type: 'module' });
+		worker.addEventListener('message', (event: MessageEvent<DecodeResponse>) => {
+			decoder.pending--;
+			const { id } = event.data;
+			const handlers = waiting.get(id);
+			waiting.delete(id);
+			if ('bitmap' in event.data) handlers?.resolve(event.data.bitmap);
+			else handlers?.reject(new Error(event.data.error));
+		});
+		Object.assign(decoder, { worker, pending: 0, served: 0 });
+	};
 	const start = () =>
 		Array.from({ length: size }, () => {
-			const entry = {
-				worker: new Worker(new URL('decode.worker.ts', import.meta.url), { type: 'module' }),
-				pending: 0
-			};
-			entry.worker.addEventListener('message', (event: MessageEvent<DecodeResponse>) => {
-				entry.pending--;
-				const { id } = event.data;
-				const handlers = waiting.get(id);
-				waiting.delete(id);
-				if ('bitmap' in event.data) handlers?.resolve(event.data.bitmap);
-				else handlers?.reject(new Error(event.data.error));
-			});
-			return entry;
+			const decoder = { pending: 0, served: 0 } as Decoder;
+			hire(decoder);
+			return decoder;
 		});
 	return (request) => {
-		workers ??= start();
-		const entry = workers.reduce((least, other) => (other.pending < least.pending ? other : least));
+		decoders ??= start();
+		const decoder = decoders.reduce((least, other) =>
+			other.pending < least.pending ? other : least
+		);
+		// Retire only an idle worker, so nothing in flight is lost.
+		if (decoder.served >= retireAfter && decoder.pending === 0) {
+			decoder.worker.terminate();
+			hire(decoder);
+		}
 		const id = ++next;
-		entry.pending++;
+		decoder.pending++;
+		decoder.served++;
 		return new Promise((resolve, reject) => {
 			waiting.set(id, { resolve, reject });
-			entry.worker.postMessage({ ...request, id } satisfies DecodeRequest);
+			decoder.worker.postMessage({ ...request, id } satisfies DecodeRequest);
 		});
 	};
 }

@@ -47,8 +47,8 @@ const paceWindow = 20;
 
 /** One pool for the window's life, so opening a folder doesn't start new workers. */
 const decode = decoderPool(4);
-/** About seven screen-size camera JPEGs at 2880 x 1920, or twenty-odd RAW previews. */
-const maxBytes = 160 * 2 ** 20;
+/** About six screen-size camera JPEGs at 2880 x 1920, or eighteen RAW previews. */
+const maxBytes = 128 * 2 ** 20;
 
 const folderName = (path: string) => path.split(/[\\/]/).findLast(Boolean) ?? path;
 

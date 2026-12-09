@@ -10,6 +10,7 @@ export default defineConfig({
 			include: [
 				'src/shared/**/*.ts',
 				'src/main/**/*.ts',
+				'src/renderer/lib/decoders.ts',
 				'src/renderer/lib/fit.ts',
 				'src/renderer/lib/format.ts',
 				'src/renderer/lib/images.ts',

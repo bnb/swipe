@@ -15,15 +15,36 @@ export type DecodeResponse = { id: number; bitmap: ImageBitmap } | { id: number;
 async function decode({ url, size, box }: DecodeRequest): Promise<ImageBitmap> {
 	const response = await fetch(url);
 	if (!response.ok) throw new Error('Unreadable');
-	const blob = await response.blob();
-	if (size?.width && size.height) return createImageBitmap(blob, fit(size, box));
-	// Size unknown: decode first, then scale from the decoded size.
-	const full = await createImageBitmap(blob);
-	const options = fit(full, box);
-	if (options.resizeWidth === full.width && options.resizeHeight === full.height) return full;
-	const scaled = await createImageBitmap(full, options);
-	full.close();
-	return scaled;
+	const type = response.headers.get('content-type') ?? 'image/jpeg';
+	const data = await response.arrayBuffer();
+	// Everything here is released by hand: a worker collects garbage rarely, and the bytes of
+	// every photo it read would otherwise pile up, in the worker or as Blobs in the main process.
+	const decoder = new ImageDecoder({ data, type, transfer: [data], ...desired(size, box) });
+	try {
+		const { image } = await decoder.decode();
+		try {
+			const { codedWidth, codedHeight, displayWidth, displayHeight } = image;
+			return await createImageBitmap(
+				image,
+				fit(
+					size?.width
+						? size
+						: { width: displayWidth || codedWidth, height: displayHeight || codedHeight },
+					box
+				)
+			);
+		} finally {
+			image.close();
+		}
+	} finally {
+		decoder.close();
+	}
+}
+
+/** Asks the decoder for the box size, so a JPEG can scale while it decodes. */
+function desired(size: Partial<Size> | undefined, box: Size) {
+	const { resizeWidth, resizeHeight } = fit(size ?? {}, box);
+	return resizeWidth ? { desiredWidth: resizeWidth, desiredHeight: resizeHeight } : {};
 }
 
 self.addEventListener('message', (event: MessageEvent<DecodeRequest>) => {
