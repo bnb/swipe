@@ -181,7 +181,10 @@ function createWindow() {
 			additionalArguments: process.env.SWIPE_HARNESS ? ['--swipe-harness'] : []
 		}
 	});
-	window.once('ready-to-show', () => window?.show());
+	// A harness window that took focus would get whatever is typed on the desktop as it runs.
+	window.once('ready-to-show', () =>
+		process.env.SWIPE_HARNESS ? window?.showInactive() : window?.show()
+	);
 	window.webContents.once('did-finish-load', () => {
 		loaded = true;
 		openPath(pendingPath ?? pathFromArgs(process.argv));

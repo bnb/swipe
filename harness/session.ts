@@ -88,6 +88,14 @@ export class AppSession {
 		});
 		this.page.on('pageerror', (error) => this.#console.push(`pageerror: ${error.message}`));
 		await this.page.waitForFunction(() => window.swipeHarness !== undefined);
+		// A window with keyboard focus gets whatever is typed on the desktop mid-run; Playwright's
+		// keys don't need it.
+		const focused = await this.app.evaluate(async ({ BrowserWindow }) => {
+			const [shown] = BrowserWindow.getAllWindows();
+			while (!shown.isVisible()) await new Promise((resolve) => setTimeout(resolve, 10));
+			return shown.isFocused();
+		});
+		if (focused) throw new Error('the app window took keyboard focus');
 		this.#seenPaints = 0;
 		this.#blankFrames = 0;
 		this.#layoutShift = 0;

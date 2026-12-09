@@ -73,7 +73,7 @@ metrics: `totalCulls`, `totalSupers`, `foldersFinished`, `sessionCulls`, `sessio
 
 ## harness
 
-`pnpm harness [name...]` builds the app if the source changed, then runs scenarios from `harness/scenarios/*.json` (schema: `harness/scenario.schema.json`). each scenario generates its own fixture folder (JPEGs, fake TIFF-based RAWs with embedded previews, corrupt and unreadable files, symlinks, card subfolders, thousands of files if asked) and its own data folder, then drives the app through Playwright's Electron support. adding a scenario is adding a file.
+`pnpm harness [name...]` builds the app if the source changed, then runs scenarios from `harness/scenarios/*.json` (schema: `harness/scenario.schema.json`). each scenario generates its own fixture folder (JPEGs, fake TIFF-based RAWs with embedded previews, corrupt and unreadable files, symlinks, card subfolders, thousands of files if asked) and its own data folder, then drives the app through Playwright's Electron support. the window opens without taking focus, so typing elsewhere can't reach a run. adding a scenario is adding a file.
 
 after every step it checks:
 
