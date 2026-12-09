@@ -6,7 +6,7 @@ import { cp, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { AxeBuilder } from '@axe-core/playwright';
 import { _electron, type ElectronApplication, type Page } from '@playwright/test';
-import type { AppState } from '../src/shared/harness.ts';
+import type { AppState, PaintTimings } from '../src/shared/harness.ts';
 
 export const root = join(import.meta.dirname, '..');
 
@@ -36,6 +36,8 @@ export function ensureBuilt(force = false): void {
 export interface Violation {
 	invariant: 'console' | 'displayed' | 'paint-budget' | 'layout-shift' | 'blank-frame' | 'a11y';
 	detail: string;
+	/** For a paint over budget: what the renderer was doing between key down and the frame. */
+	timings?: PaintTimings;
 }
 
 export interface Checkpoint {
@@ -261,7 +263,11 @@ export class AppSession {
 			if (paint.preloaded && paint.isolated && paint.ms > budget) {
 				violations.push({
 					invariant: 'paint-budget',
-					detail: `${paint.id} took ${paint.ms} ms (budget ${budget} ms)`
+					detail: `${paint.id} took ${paint.ms} ms (budget ${budget} ms)`,
+					timings: await this.page.evaluate(
+						([start, end]) => window.swipeHarness?.timings(start, end),
+						[paint.start, paint.start + paint.ms]
+					)
 				});
 			}
 		}

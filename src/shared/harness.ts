@@ -1,5 +1,53 @@
 import type { Decision, Filter } from './types.ts';
 
+/** One photo's paint, timed from key down until its frame is out. */
+export interface Paint {
+	/** Counts up from 1, so readers can tell new paints from ones they've seen. */
+	seq: number;
+	id: string;
+	/** When the key went down, on the page's performance clock. */
+	start: number;
+	ms: number;
+	/** Whether the picture was decoded before the key went down. */
+	preloaded: boolean;
+	/** Whether no other key came before this one's frame, so its time is its own. */
+	isolated: boolean;
+}
+
+/** An Event Timing entry, cut down to what explains a slow paint. */
+export interface EventTiming {
+	name: string;
+	startTime: number;
+	duration: number;
+	processingStart: number;
+	processingEnd: number;
+	interactionId: number;
+}
+
+/** A script that ran in a long animation frame. */
+export interface ScriptTiming {
+	sourceURL: string;
+	sourceFunctionName: string;
+	invoker: string;
+	duration: number;
+}
+
+/** A Long Animation Frame entry, cut down to its timings and its longest scripts. */
+export interface FrameTiming {
+	startTime: number;
+	duration: number;
+	blockingDuration: number;
+	renderStart: number;
+	styleAndLayoutStart: number;
+	scripts: ScriptTiming[];
+}
+
+/** What the renderer recorded while a paint was in flight. */
+export interface PaintTimings {
+	events: EventTiming[];
+	frames: FrameTiming[];
+}
+
 export type Screen = 'start' | 'loading' | 'error' | 'empty' | 'filtered-empty' | 'done' | 'viewer';
 
 /** What the app shows and holds at one moment, as the harness reads it. */
@@ -34,7 +82,7 @@ export interface AppState {
 	streak: number;
 	pace: number;
 	prefetch: Record<string, string>;
-	paints: { seq: number; id: string; ms: number; preloaded: boolean; isolated: boolean }[];
+	paints: Paint[];
 	blankFrames: number;
 	layoutShift: number;
 	/** The last elements that moved, for tracking a layout shift down. */

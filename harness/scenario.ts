@@ -107,6 +107,8 @@ export interface ScenarioResult {
 	steps: number;
 	openMs: number[];
 	paints: { count: number; preloaded: number; p50?: number; p95?: number; max?: number };
+	/** Paints over budget with what ran during them, so summary.json explains each miss. */
+	slowPaints: (Violation & { step: number })[];
 	report: string;
 }
 
@@ -259,6 +261,7 @@ export async function runScenario(
 	const original = await photoHashes(photos);
 	const openMs: number[] = [];
 	const allPaints: AppState['paints'] = [];
+	const slowPaints: ScenarioResult['slowPaints'] = [];
 	try {
 		await session.launch();
 		for (const [index, step] of scenario.steps.entries()) {
@@ -301,6 +304,9 @@ export async function runScenario(
 			}
 			const checkpoint = await session.checkpoint();
 			allPaints.push(...checkpoint.paints);
+			for (const violation of checkpoint.violations)
+				if (violation.invariant === 'paint-budget')
+					slowPaints.push({ step: index + 1, ...violation });
 			const stepFailures = step.expect
 				? await check(step.expect, session, checkpoint.state, photos, opened, checkpoint.paints)
 				: [];
@@ -360,6 +366,7 @@ export async function runScenario(
 			p95: percentile(sorted, 0.95),
 			max: sorted.at(-1)
 		},
+		slowPaints,
 		report
 	};
 	await writeJson(join(report, 'result.json'), result);

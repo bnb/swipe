@@ -1,5 +1,6 @@
 import { toast } from 'svelte-sonner';
 import { newlyUnlocked, type Achievement, type Metrics } from '../../shared/achievements.ts';
+import type { Paint } from '../../shared/harness.ts';
 import {
 	decide,
 	filterItems,
@@ -30,17 +31,6 @@ export type Status =
 	| { kind: 'loading'; path: string }
 	| { kind: 'error'; path: string; reason: string }
 	| { kind: 'ready'; path: string };
-
-export interface Paint {
-	/** Counts up from 1, so readers can tell new paints from ones they've seen. */
-	seq: number;
-	id: string;
-	ms: number;
-	/** Whether the picture was decoded before the key went down. */
-	preloaded: boolean;
-	/** Whether no other key came before this one's frame, so its time is its own. */
-	isolated: boolean;
-}
 
 interface PendingPaint {
 	start: number;
@@ -391,11 +381,12 @@ export class Culler {
 
 	#recordPaint(pending: PendingPaint): void {
 		if (this.#timing === pending) this.#timing = undefined;
-		const { id, preloaded, isolated } = pending;
-		const ms = Math.round((performance.now() - pending.start) * 10) / 10;
-		this.paints = [...this.paints, { seq: ++this.#paintCount, id, ms, preloaded, isolated }].slice(
-			-200
-		);
+		const { id, start, preloaded, isolated } = pending;
+		const ms = Math.round((performance.now() - start) * 10) / 10;
+		this.paints = [
+			...this.paints,
+			{ seq: ++this.#paintCount, id, start, ms, preloaded, isolated }
+		].slice(-200);
 		this.api.log({ paint: { item: id, ms, preloaded, isolated } });
 		if (this.#timing || this.#pendingPaint) return;
 		for (const work of this.#afterPaint.splice(0)) setTimeout(work, 0);
