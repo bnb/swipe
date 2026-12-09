@@ -40,6 +40,23 @@ export function decide(session: Session, id: string, record: DecisionRecord): Se
 	};
 }
 
+/**
+ * Puts back what an id held before a change that couldn't be saved. If the id has changed again
+ * since, that newer change stands.
+ */
+export function takeBack(
+	session: Session,
+	id: string,
+	unsaved: DecisionRecord | undefined,
+	before: DecisionRecord | undefined
+): Session {
+	if (own(session.decisions, id) !== unsaved) return session;
+	const decisions = { ...session.decisions };
+	if (before) setOwn(decisions, id, before);
+	else delete decisions[id];
+	return { ...session, decisions };
+}
+
 /** Reverts the latest decision. With nothing to undo, returns the same session. */
 export function undo(session: Session): { session: Session; reverted?: UndoEntry } {
 	const reverted = session.undo.at(-1);

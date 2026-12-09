@@ -6,12 +6,14 @@ import {
 	filterItems,
 	own,
 	resumeCursor,
+	takeBack,
 	undo,
 	type Session
 } from '../../shared/session.ts';
 import { pace } from '../../shared/stats.ts';
 import type {
 	Decision,
+	DecisionRecord,
 	Decisions,
 	ExportResult,
 	Filter,
@@ -240,8 +242,9 @@ export class Culler {
 		const now = Date.now();
 		const record = { decision, at: now, ms: Math.round(performance.now() - this.#shownAt) };
 		const meta = this.cache?.prepared(item.id)?.meta ?? {};
+		const before = own(this.session.decisions, item.id);
 		this.session = decide(this.session, item.id, { ...record, meta });
-		void this.api.decide(path, item.id, record);
+		this.#save(path, item.id, record, before);
 		this.streak++;
 		this.sessionCulls++;
 		if (decision === 'super') this.supers++;
@@ -265,12 +268,14 @@ export class Culler {
 		if (!path || this.showStats) return;
 		const { session, reverted } = undo(this.session);
 		if (!reverted) return;
+		const before = own(this.session.decisions, reverted.id);
 		this.session = session;
 		const restored = own(session.decisions, reverted.id);
-		void this.api.decide(
+		this.#save(
 			path,
 			reverted.id,
-			restored ? { decision: restored.decision, at: restored.at, ms: restored.ms } : null
+			restored ? { decision: restored.decision, at: restored.at, ms: restored.ms } : null,
+			before
 		);
 		this.streak = 0;
 		this.sessionUndos++;
@@ -278,6 +283,26 @@ export class Culler {
 		this.#expectPaint(keyTime);
 		this.#refocus();
 		this.api.log({ undo: { item: reverted.id, cursor: this.cursor } });
+	}
+
+	/**
+	 * Saves the decision now on screen for `id`. One that can't be saved is taken back, so the
+	 * screen never shows a decision the disk doesn't have. Main logs why.
+	 */
+	#save(
+		path: string,
+		id: string,
+		record: Omit<DecisionRecord, 'meta'> | null,
+		before: DecisionRecord | undefined
+	): void {
+		const unsaved = own(this.session.decisions, id);
+		this.api.decide(path, id, record).catch(() => {
+			if (this.folderPath !== path) return;
+			const session = takeBack(this.session, id, unsaved, before);
+			if (session === this.session) return;
+			this.session = session;
+			toast.error("Couldn't save a decision, so it was taken back");
+		});
 	}
 
 	setFilter(filter: Filter): void {

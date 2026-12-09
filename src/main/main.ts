@@ -84,7 +84,12 @@ ipcMain.handle('prepare', (_event, path: string, id: string) => shoot.current(pa
 ipcMain.handle(
 	'decide',
 	async (_event, path: string, id: string, record: Omit<DecisionRecord, 'meta'> | null) => {
-		await shoot.decide(path, id, record);
+		try {
+			await shoot.decide(path, id, record);
+		} catch (error) {
+			emit({ decide: { item: id, decision: record?.decision ?? null } }, error);
+			throw error;
+		}
 	}
 );
 ipcMain.handle('export', (_event, path: string) => shoot.exportRatings(path));

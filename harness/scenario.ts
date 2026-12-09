@@ -71,6 +71,8 @@ type Action =
 	| { otherVolume: string }
 	/** Make the fixture folder read-only (true) or writable again (false). */
 	| { readOnly: boolean }
+	/** Make the app's saved decisions read-only (true), so saving one fails, or writable again. */
+	| { readOnlyData: boolean }
 	/** Quit, garble every saved folder's decisions, and start again. */
 	| { corruptDecisions: true }
 	/** Add files to the open folder from outside the app, then wait for it to notice. */
@@ -140,6 +142,7 @@ function describeStep(step: Step): string {
 	if ('killDuringMove' in step) return 'kill during move';
 	if ('otherVolume' in step) return `${step.otherVolume} on another volume`;
 	if ('readOnly' in step) return step.readOnly ? 'read-only' : 'writable';
+	if ('readOnlyData' in step) return step.readOnlyData ? 'read-only data' : 'writable data';
 	if ('addFiles' in step) return 'add files';
 	if ('removeFiles' in step) return 'remove files';
 	if ('undoMove' in step) return 'undo move';
@@ -231,6 +234,7 @@ export async function prepareRun(
 /** Removes a run's temporary files, restoring permissions the fixture or a step took away. */
 export async function cleanupRun(base: string): Promise<void> {
 	await setReadOnly(join(base, 'photos'), false);
+	await setReadOnly(join(base, 'data', 'folders'), false);
 	await rm(base, { recursive: true, force: true });
 }
 
@@ -283,6 +287,8 @@ export async function runScenario(
 			else if ('otherVolume' in step)
 				cleanups.push(await onOtherVolume(base, photos, step.otherVolume));
 			else if ('readOnly' in step) await setReadOnly(photos, step.readOnly);
+			else if ('readOnlyData' in step)
+				await setReadOnly(join(userData, 'folders'), step.readOnlyData);
 			else if ('corruptDecisions' in step) {
 				await session.close();
 				await corruptDecisions(userData);

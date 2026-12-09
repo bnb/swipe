@@ -84,7 +84,7 @@ after every step it checks:
 - axe finds nothing, once per distinct screen
 - after anything that moves files (a move, an undo, a crash, a restart), every photo file exists exactly once, byte for byte the same
 
-scenario steps can also move and undo, kill the app in the middle of a move, put a decision folder on a small disk image (`hdiutil`) to move across volumes, make the folder read-only, garble the saved decisions, and add or delete files behind the app's back.
+scenario steps can also move and undo, kill the app in the middle of a move, put a decision folder on a small disk image (`hdiutil`) to move across volumes, make the folder or the saved decisions read-only, garble the saved decisions, and add or delete files behind the app's back.
 
 each run writes `harness/reports/<time>/`: `summary.json`, and per scenario `result.json`, `steps.ndjson` (state, failures, paint timings per step), a screenshot per step and the app's evlog files.
 
