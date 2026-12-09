@@ -62,7 +62,24 @@ export interface MoveFs {
 const defaultFs: MoveFs = { link, copyFile };
 
 const errorCode = (error: unknown) => (error as NodeJS.ErrnoException).code;
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** What the move dialog says for a file that couldn't move. The raw error, paths and all, is logged. */
+const reasons = new Map([
+	['EACCES', 'No permission to move it'],
+	['EPERM', 'No permission to move it'],
+	['EROFS', 'The disk is read-only'],
+	['ENOSPC', 'The disk is full'],
+	['EDQUOT', 'The disk is full'],
+	['EXDEV', "Couldn't move it to the other disk"],
+	['EEXIST', 'Something with that name is already there'],
+	['ENOTDIR', 'A file is in the way of its folder'],
+	['ENOENT', 'A file went missing'],
+	['ENAMETOOLONG', 'The name is too long'],
+	['EBUSY', 'A file is in use'],
+	['EIO', "The disk couldn't be read"],
+	['EMISMATCH', "The copy didn't match the original"]
+]);
+const reasonFor = (error: unknown) => reasons.get(errorCode(error) ?? '') ?? "Couldn't move it";
 
 async function hash(path: string): Promise<string> {
 	const digest = createHash('sha256');
@@ -224,7 +241,10 @@ export async function runBatch(journal: Journal, options: RunOptions = {}): Prom
 				// Checked before the intent is logged, so recovery knows a target it finds was ours.
 				if (appleDoubles.has(file.to)) await rm(at(file.to), { force: true });
 				else if (await lstat(at(file.to)).catch(() => undefined)) {
-					problem = { kind: 'collision', reason: `${file.to} already exists` };
+					problem = {
+						kind: 'collision',
+						reason: `There's already a ${basename(file.to)} in ${dirname(file.to)}`
+					};
 					break;
 				}
 				await journal.write({ move: index, placing: fileIndex });
@@ -233,10 +253,9 @@ export async function runBatch(journal: Journal, options: RunOptions = {}): Prom
 				await journal.write({ move: index, placed: fileIndex, how });
 				await pause();
 			} catch (error) {
-				problem =
-					errorCode(error) === 'EEXIST'
-						? { kind: 'collision', reason: `${file.to} already exists` }
-						: { kind: 'failed', reason: message(error) };
+				emit({ move: { action: 'place', batch: id, from: file.from, to: file.to } }, error);
+				const kind = errorCode(error) === 'EEXIST' ? 'collision' : 'failed';
+				problem = { kind, reason: reasonFor(error) };
 				break;
 			}
 		}
@@ -328,7 +347,8 @@ async function place(fs: MoveFs, from: string, to: string): Promise<'link' | 'co
 		await handle.close();
 		const source = await stat(from);
 		await utimes(to, source.atime, source.mtime);
-		if ((await hash(from)) !== (await hash(to))) throw new Error(`copy of ${from} doesn't match`);
+		if ((await hash(from)) !== (await hash(to)))
+			throw Object.assign(new Error(`copy of ${from} doesn't match`), { code: 'EMISMATCH' });
 	} catch (error) {
 		await unlink(to);
 		throw error;

@@ -74,7 +74,9 @@ describe('runBatch', () => {
 		const outcome = await move({ dsc_1: 'hot' });
 
 		// Assert
-		expect(outcome.collisions).toEqual([{ name: 'DSC_1', reason: 'hot/DSC_1.NEF already exists' }]);
+		expect(outcome.collisions).toEqual([
+			{ name: 'DSC_1', reason: "There's already a DSC_1.NEF in hot" }
+		]);
 		expect(await hashes()).toEqual(before);
 	});
 
@@ -179,7 +181,7 @@ describe('runBatch', () => {
 		const outcome = await move({ dsc_1: 'hot' }, badDisk);
 
 		// Assert
-		expect(outcome.failed[0].reason).toMatch(/doesn't match/);
+		expect(outcome.failed[0].reason).toBe("The copy didn't match the original");
 		expect(await hashes()).toEqual(before);
 	});
 
@@ -195,7 +197,7 @@ describe('runBatch', () => {
 		);
 
 		// Assert
-		expect(outcome.failed[0].reason).toMatch(/EACCES|permission/i);
+		expect(outcome.failed[0].reason).toBe('No permission to move it');
 		expect(await readFile(join(root, 'DSC_1.JPG'), 'utf8')).toBe('jpeg');
 	});
 
@@ -265,8 +267,31 @@ describe('runBatch', () => {
 		const outcome = await move({ dsc_1: 'hot' }, locked);
 
 		// Assert
-		expect(outcome.failed).toEqual([{ name: 'DSC_1', reason: 'operation not permitted' }]);
+		expect(outcome.failed).toEqual([{ name: 'DSC_1', reason: 'No permission to move it' }]);
 		expect(await hashes()).toEqual(before);
+	});
+
+	it.each([
+		['ENOSPC', 'The disk is full'],
+		['EROFS', 'The disk is read-only'],
+		['EXDEV', "Couldn't move it to the other disk"],
+		['EIO', "The disk couldn't be read"],
+		['EWHATEVER', "Couldn't move it"]
+	])('should say %s in short copy, with no paths', async (code, reason) => {
+		// Arrange: the raw error names the full path, as Node's do.
+		await files({ 'DSC_1.JPG': 'jpeg' });
+		const failing: MoveFs = {
+			link: (from) =>
+				Promise.reject(Object.assign(new Error(`${code}: failed, '${from}'`), { code })),
+			copyFile: (from) =>
+				Promise.reject(Object.assign(new Error(`${code}: failed, '${from}'`), { code }))
+		};
+
+		// Act
+		const outcome = await move({ dsc_1: 'hot' }, failing);
+
+		// Assert
+		expect(outcome.failed).toEqual([{ name: 'DSC_1', reason }]);
 	});
 
 	it('should move a photo with an upper-case .XMP sidecar', async () => {
@@ -360,7 +385,7 @@ describe('runBatch', () => {
 
 		// Assert
 		expect(outcome.collisions).toEqual([
-			{ name: 'DSC_1', reason: 'hot/._DSC_1.JPG already exists' }
+			{ name: 'DSC_1', reason: "There's already a ._DSC_1.JPG in hot" }
 		]);
 		expect(await hashes()).toEqual(before);
 	});
