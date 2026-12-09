@@ -28,7 +28,7 @@ decisions live in the app's data folder. nothing touches your photos until you a
 moving is built to never lose a file:
 
 - nothing is overwritten. a file is hard-linked into place, which fails if the name is taken, and the source goes only after every file of the photo is placed. a taken name leaves that photo where it was, whole, and the result says so.
-- across disks, a file is copied, synced, checked byte for byte with SHA-256, and only then removed.
+- across disks, or on a card without hard links (exFAT, FAT), a file is copied, synced, checked byte for byte with SHA-256, and only then removed.
 - a photo whose files changed size or time since the dry run is left alone.
 - every move is planned into a journal in the app's data folder before anything moves, and each step is synced to it. if the app dies midway, the next start finishes the photos that got past their commit and puts the rest back, then says which.
 - undo move puts everything back from the journal. decisions follow the photos both ways, so a reopened folder shows every decision.

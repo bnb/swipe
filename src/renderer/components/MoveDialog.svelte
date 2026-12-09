@@ -70,7 +70,7 @@
 			</p>
 			{#if state.preview.skipped.length > 0}
 				<ul class="max-h-28 overflow-y-auto text-sm text-neutral-300">
-					{#each state.preview.skipped as skipped (skipped.name)}
+					{#each state.preview.skipped as skipped, index (index)}
 						<li>{skipped.reason}</li>
 					{/each}
 				</ul>

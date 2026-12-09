@@ -91,18 +91,25 @@ export function planMoves(
 			plan.inPlace++;
 			continue;
 		}
-		const paths = [
-			...new Set([item.jpeg, item.raw, ...(item.sidecars ?? []), sidecarName(item)])
-		].filter((path): path is string => path !== undefined);
-		const files = paths.map((from): PlannedFile => {
+		// One entry per file, ignoring case like macOS folders do: an existing DSC_1.XMP is the
+		// sidecar export writes as DSC_1.xmp, and listing it twice would collide with itself.
+		const byName = new Map<string, string>();
+		for (const path of [item.jpeg, item.raw, ...(item.sidecars ?? []), sidecarName(item)]) {
+			if (path !== undefined && !byName.has(path.toLowerCase()))
+				byName.set(path.toLowerCase(), path);
+		}
+		const written = sidecarName(item).toLowerCase();
+		const files = [...byName].map(([lower, from]): PlannedFile => {
 			const file: PlannedFile = { from, to: `${target}/${baseOf(from)}` };
-			const known = info(from);
+			// The move rewrites this sidecar with the ratings just before it runs, so its size and time
+			// are expected to change.
+			const known = lower === written ? undefined : info(from);
 			if (known) Object.assign(file, { bytes: known.bytes, mtimeMs: known.mtimeMs });
 			if (from !== item.jpeg && from !== item.raw) file.optional = true;
 			return file;
 		});
 		// Listed paths never climb out of the folder; a plan that does is refused, not trusted.
-		if (paths.some((path) => !safeRelative(path))) {
+		if ([...byName.values()].some((path) => !safeRelative(path))) {
 			plan.skipped.push({ name: item.name, reason: `${item.name} is outside the folder` });
 			continue;
 		}

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import {
 	chmod,
 	copyFile,
+	link,
 	lstat,
 	mkdir,
 	mkdtemp,
@@ -94,6 +95,22 @@ describe('runBatch', () => {
 		expect(await readdir(root)).toEqual(['DSC_1.JPG']);
 	});
 
+	it('should move a photo whose sidecar the move itself rewrote after the plan', async () => {
+		// Arrange: ratings were exported before, and the move writes them again once confirmed.
+		await files({ 'DSC_1.JPG': 'jpeg', 'DSC_1.xmp': 'rating 3' });
+		const plan = await planFor({ dsc_1: 'hot' });
+		await writeFile(join(root, 'DSC_1.xmp'), 'rating 4!');
+
+		// Act
+		const outcome = await runBatch(
+			await Journal.create(journals, { kind: 'move', root, moves: plan.moves })
+		);
+
+		// Assert
+		expect(outcome.changed).toEqual([]);
+		expect((await readdir(join(root, 'hot'))).toSorted()).toEqual(['DSC_1.JPG', 'DSC_1.xmp']);
+	});
+
 	it('should move a photo without a sidecar that went missing', async () => {
 		// Arrange
 		await files({ 'DSC_1.JPG': 'jpeg', 'DSC_1.THM': 'thumb' });
@@ -179,6 +196,88 @@ describe('runBatch', () => {
 		// Assert
 		expect(outcome.failed[0].reason).toMatch(/EACCES|permission/i);
 		expect(await readFile(join(root, 'DSC_1.JPG'), 'utf8')).toBe('jpeg');
+	});
+
+	it('should move within a disk that has no hard links, like an exFAT card', async () => {
+		// Arrange
+		await files({ 'DSC_1.JPG': 'jpeg bytes', 'DSC_1.NEF': 'raw bytes' });
+		const before = await hashes();
+		const exFat: MoveFs = {
+			link: () =>
+				Promise.reject(Object.assign(new Error('operation not supported'), { code: 'ENOTSUP' })),
+			copyFile
+		};
+
+		// Act
+		const outcome = await move({ dsc_1: 'hot' }, exFat);
+
+		// Assert
+		expect(outcome.moved).toHaveLength(1);
+		expect((await hashes()).hash).toEqual(
+			renamed(before, { 'DSC_1.JPG': 'hot/DSC_1.JPG', 'DSC_1.NEF': 'hot/DSC_1.NEF' }).hash
+		);
+	});
+
+	it("should leave a photo whole where it is when its folder won't let its files go", async () => {
+		// Arrange: a card folder copied read-only, inside a shoot that can be written to.
+		await files({ 'DCIM/100A/DSC_1.JPG': 'jpeg', 'DCIM/100A/DSC_1.NEF': 'raw' });
+		const before = await hashes();
+		await chmod(join(root, 'DCIM/100A'), 0o555);
+
+		// Act
+		const outcome = await move({ 'dcim/100a/dsc_1': 'hot' }).finally(() =>
+			chmod(join(root, 'DCIM/100A'), 0o755)
+		);
+
+		// Assert
+		expect(outcome.failed).toHaveLength(1);
+		expect(await hashes()).toEqual(before);
+		expect(await recover(journals)).toEqual([]);
+	});
+
+	it('should leave a photo whole when its decision folder name is taken by a file', async () => {
+		// Arrange
+		await files({ 'DSC_1.JPG': 'jpeg', hot: 'not a folder' });
+		const before = await hashes();
+
+		// Act
+		const outcome = await move({ dsc_1: 'hot' });
+
+		// Assert
+		expect(outcome.collisions).toHaveLength(1);
+		expect(await hashes()).toEqual(before);
+	});
+
+	it('should leave a photo whole when a file of it cannot be linked', async () => {
+		// Arrange: a locked RAW refuses the link.
+		await files({ 'DSC_1.JPG': 'jpeg', 'DSC_1.NEF': 'raw' });
+		const before = await hashes();
+		const locked: MoveFs = {
+			link: (from, to) =>
+				from.endsWith('.NEF')
+					? Promise.reject(Object.assign(new Error('operation not permitted'), { code: 'EPERM' }))
+					: link(from, to),
+			copyFile
+		};
+
+		// Act
+		const outcome = await move({ dsc_1: 'hot' }, locked);
+
+		// Assert
+		expect(outcome.failed).toEqual([{ name: 'DSC_1', reason: 'operation not permitted' }]);
+		expect(await hashes()).toEqual(before);
+	});
+
+	it('should move a photo with an upper-case .XMP sidecar', async () => {
+		// Arrange
+		await files({ 'DSC_1.JPG': 'jpeg', 'DSC_1.XMP': 'xmp' });
+
+		// Act
+		const outcome = await move({ dsc_1: 'hot' });
+
+		// Assert
+		expect(outcome.collisions).toEqual([]);
+		expect((await readdir(join(root, 'hot'))).toSorted()).toEqual(['DSC_1.JPG', 'DSC_1.XMP']);
 	});
 
 	it('should move a symlinked photo as a link to the same file', async () => {
@@ -321,6 +420,21 @@ describe('undoBatch', () => {
 		expect(await readdir(join(root, 'hot'))).toEqual(['notes.txt']);
 	});
 
+	it('should still offer to undo the photos an undo had to leave', async () => {
+		// Arrange: after the move, a new file takes DSC_2's old name, so the undo can't put it back.
+		await files({ 'DSC_1.JPG': 'a', 'DSC_2.JPG': 'b' });
+		await move({ dsc_1: 'hot', dsc_2: 'hot' });
+		await files({ 'DSC_2.JPG': 'new' });
+		await undoBatch(journals, (await lastMove(journals, root))!);
+		await rm(join(root, 'DSC_2.JPG'));
+
+		// Act
+		const last = await lastMove(journals, root);
+
+		// Assert
+		expect(last?.moved.map((entry) => entry.id)).toEqual(['dsc_2']);
+	});
+
 	it('should have nothing to undo after a move where nothing moved', async () => {
 		// Arrange
 		await files({ 'DSC_1.JPG': 'mine', 'hot/DSC_1.JPG': 'theirs' });
@@ -414,6 +528,121 @@ describe('recover', () => {
 		// Assert
 		expect(result).toMatchObject({ forward: [], back: [] });
 		expect(await recover(journals)).toEqual([]);
+	});
+
+	it('should take back a link the crash left before it was logged', async () => {
+		// Arrange: the app dies right after the JPEG's link, before the journal says so.
+		await files({ 'DSC_1.JPG': 'jpeg', 'DSC_1.NEF': 'raw' });
+		const before = await hashes();
+		const plan = await planFor({ dsc_1: 'hot' });
+		const journal = await Journal.create(journals, { kind: 'move', root, moves: plan.moves });
+		const linked = Promise.withResolvers<void>();
+		const dies: MoveFs = {
+			link: async (from, to) => {
+				await link(from, to);
+				linked.resolve();
+				await new Promise(() => undefined);
+			},
+			copyFile
+		};
+		void runBatch(journal, { fs: dies });
+		await linked.promise;
+
+		// Act
+		await recover(journals);
+
+		// Assert
+		expect(await hashes()).toEqual(before);
+	});
+
+	it('should remove a copy the crash cut off midway', async () => {
+		// Arrange: across disks, the app dies halfway through copying the RAW.
+		await files({ 'DSC_1.JPG': 'jpeg', 'DSC_1.NEF': 'all of the raw' });
+		const before = await hashes();
+		const plan = await planFor({ dsc_1: 'hot' });
+		const journal = await Journal.create(journals, { kind: 'move', root, moves: plan.moves });
+		const cut = Promise.withResolvers<void>();
+		const dies: MoveFs = {
+			link: () => Promise.reject(Object.assign(new Error('cross-device link'), { code: 'EXDEV' })),
+			copyFile: async (from, to, mode) => {
+				if (!from.endsWith('.NEF')) return copyFile(from, to, mode);
+				await writeFile(to, 'all of', { flag: 'wx' });
+				cut.resolve();
+				await new Promise(() => undefined);
+			}
+		};
+		void runBatch(journal, { fs: dies });
+		await cut.promise;
+
+		// Act
+		await recover(journals);
+
+		// Assert
+		expect(await hashes()).toEqual(before);
+	});
+
+	it('should put a photo back when the crash came before its first file landed', async () => {
+		// Arrange: the intent is logged, then the app dies before the link is made.
+		await files({ 'DSC_1.JPG': 'jpeg', 'DSC_1.NEF': 'raw' });
+		const before = await hashes();
+		const plan = await planFor({ dsc_1: 'hot' });
+		const journal = await Journal.create(journals, { kind: 'move', root, moves: plan.moves });
+		const reached = Promise.withResolvers<void>();
+		const dies: MoveFs = {
+			link: async () => {
+				reached.resolve();
+				await new Promise(() => undefined);
+			},
+			copyFile
+		};
+		void runBatch(journal, { fs: dies });
+		await reached.promise;
+
+		// Act
+		const [result] = await recover(journals);
+
+		// Assert
+		expect(result.back.map((entry) => entry.id)).toEqual(['dsc_1']);
+		expect(await hashes()).toEqual(before);
+	});
+
+	it('should keep a cut-off copy whose source is gone', async () => {
+		// Arrange: the copy was cut off, then the original went before the next start.
+		await files({ 'DSC_1.JPG': 'all of the jpeg' });
+		const plan = await planFor({ dsc_1: 'hot' });
+		const journal = await Journal.create(journals, { kind: 'move', root, moves: plan.moves });
+		const cut = Promise.withResolvers<void>();
+		const dies: MoveFs = {
+			link: () => Promise.reject(Object.assign(new Error('cross-device link'), { code: 'EXDEV' })),
+			copyFile: async (_from, to) => {
+				await writeFile(to, 'all of', { flag: 'wx' });
+				cut.resolve();
+				await new Promise(() => undefined);
+			}
+		};
+		void runBatch(journal, { fs: dies });
+		await cut.promise;
+		await rm(join(root, 'DSC_1.JPG'));
+
+		// Act
+		await recover(journals);
+
+		// Assert
+		expect(await readFile(join(root, 'hot/DSC_1.JPG'), 'utf8')).toBe('all of');
+	});
+
+	it('should skip a journal it cannot read', async () => {
+		// Arrange
+		await files({ 'DSC_1.JPG': 'jpeg' });
+		await move({ dsc_1: 'hot' });
+		await writeFile(join(journals, '0000-garbled.json'), '{"id":"0000-garb');
+
+		// Act
+		const recovered = await recover(journals);
+
+		// Assert
+		expect(recovered).toEqual([]);
+		expect((await lastMove(journals, root))?.moved).toHaveLength(1);
 	});
 
 	it('should never remove a file whose twin differs', async () => {

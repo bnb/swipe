@@ -27,6 +27,21 @@ describe('planMoves', () => {
 		]);
 	});
 
+	it('should list a sidecar once when its name differs from the one export writes only in case', () => {
+		// Arrange: the camera or another app wrote DSC_0001.XMP; export writes DSC_0001.xmp.
+		const items = [pair('DSC_0001', ['DSC_0001.XMP'])];
+
+		// Act
+		const plan = planMoves(items, decisions({ dsc_0001: 'hot' }), defaultMoveFolders, sizes);
+
+		// Assert
+		expect(plan.moves[0].files.map((file) => file.from)).toEqual([
+			'DSC_0001.JPG',
+			'DSC_0001.NEF',
+			'DSC_0001.XMP'
+		]);
+	});
+
 	it('should leave undecided photos and ones already in place', () => {
 		// Arrange
 		const items = [pair('A'), pair('super/B'), pair('C')];

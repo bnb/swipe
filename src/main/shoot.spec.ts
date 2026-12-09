@@ -215,6 +215,17 @@ describe('Shoot.recover', () => {
 		expect((await shoot.open(photos)).ok).toBe(true);
 	});
 
+	it('should say nothing about a move cut off before its first step', async () => {
+		// Arrange
+		await Journal.create(join(base, 'moves'), { kind: 'move', root: photos, moves: [] });
+
+		// Act
+		await shoot.recover();
+
+		// Assert
+		expect(shoot.notices()).toEqual([]);
+	});
+
 	it('should finish a cut-off move, say so once, and re-key decisions when the folder opens', async () => {
 		// Arrange: the app died after committing DSC_0002's move but before saving its new id.
 		await shoot.open(photos);

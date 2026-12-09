@@ -1,0 +1,52 @@
+{
+	"$schema": "../scenario.schema.json",
+	"description": "Card folders with the same file name, all headed for one folder: the dry run lists each photo that can't move.",
+	"fixture": {
+		"files": [
+			{
+				"name": "DCIM/100A/DSC_0001.JPG",
+				"kind": "jpeg",
+				"width": 600,
+				"height": 400
+			},
+			{
+				"name": "DCIM/101A/DSC_0001.JPG",
+				"kind": "jpeg",
+				"width": 600,
+				"height": 400
+			},
+			{
+				"name": "DCIM/102A/DSC_0001.JPG",
+				"kind": "jpeg",
+				"width": 600,
+				"height": 400
+			}
+		]
+	},
+	"steps": [
+		{
+			"open": true,
+			"expect": {
+				"total": 3
+			}
+		},
+		{
+			"key": "ArrowRight",
+			"times": 3,
+			"delayMs": 100,
+			"expect": {
+				"decided": 3
+			}
+		},
+		{
+			"key": "Meta+Shift+m",
+			"label": "dry run",
+			"expect": {
+				"text": ["Move 1 photo", "Another photo named DSC_0001 is going to hot"]
+			}
+		},
+		{
+			"key": "Escape"
+		}
+	]
+}

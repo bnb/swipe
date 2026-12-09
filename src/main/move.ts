@@ -4,6 +4,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants, createReadStream } from 'node:fs';
 import {
+	access,
 	copyFile,
 	link,
 	lstat,
@@ -13,6 +14,7 @@ import {
 	readFile,
 	readlink,
 	realpath,
+	rm,
 	rmdir,
 	stat,
 	symlink,
@@ -23,6 +25,7 @@ import { dirname, join, resolve } from 'node:path';
 import writeFileAtomic from 'write-file-atomic';
 import type { PlannedMove } from '../shared/move-plan.ts';
 import { confined } from './confine.ts';
+import { emit } from './log.ts';
 
 export interface MoveBatch {
 	id: string;
@@ -35,6 +38,7 @@ export interface MoveBatch {
 }
 
 type JournalEvent =
+	| { move: number; placing: number }
 	| { move: number; placed: number; how: 'link' | 'copy' | 'symlink' }
 	| { move: number; commit: true }
 	| { move: number; done: true }
@@ -115,12 +119,19 @@ export class Journal {
 			files
 				.filter((file) => file.endsWith('.json'))
 				.map(async (file) => {
-					const batch = JSON.parse(await readFile(join(dir, file), 'utf8')) as MoveBatch;
+					let batch: MoveBatch;
+					try {
+						batch = JSON.parse(await readFile(join(dir, file), 'utf8')) as MoveBatch;
+					} catch (error) {
+						// One unreadable plan must not stop recovery, undo and every folder from opening.
+						emit({ move: { action: 'load', journal: file } }, error);
+						return [];
+					}
 					const journal = new Journal(dir, batch);
-					return { journal, events: await journal.events() };
+					return [{ journal, events: await journal.events() }];
 				})
 		);
-		return loaded.toSorted((a, b) => a.journal.batch.id.localeCompare(b.journal.batch.id));
+		return loaded.flat().toSorted((a, b) => a.journal.batch.id.localeCompare(b.journal.batch.id));
 	}
 
 	async events(): Promise<JournalEvent[]> {
@@ -200,7 +211,15 @@ export async function runBatch(journal: Journal, options: RunOptions = {}): Prom
 			// Sidecars are optional; a photo file that vanished is caught by the check above.
 			if (!exists) continue;
 			try {
+				// A source its folder won't let go of would leave the photo in two places.
+				await access(dirname(at(file.from)), constants.W_OK);
 				await mkdir(dirname(at(file.to)), { recursive: true });
+				// Checked before the intent is logged, so recovery knows a target it finds was ours.
+				if (await lstat(at(file.to)).catch(() => undefined)) {
+					problem = { kind: 'collision', reason: `${file.to} already exists` };
+					break;
+				}
+				await journal.write({ move: index, placing: fileIndex });
 				const how = await place(fs, at(file.from), at(file.to));
 				placed.push(file.to);
 				await journal.write({ move: index, placed: fileIndex, how });
@@ -281,9 +300,10 @@ async function place(fs: MoveFs, from: string, to: string): Promise<'link' | 'co
 		await fs.link(from, to);
 		return 'link';
 	} catch (error) {
-		if (errorCode(error) !== 'EXDEV') throw error;
+		// Another volume, or one without hard links (exFAT and FAT cards) gets a copy instead.
+		if (errorCode(error) !== 'EXDEV' && errorCode(error) !== 'ENOTSUP') throw error;
 	}
-	// Another volume: copy without overwriting, flush it to disk, and check every byte.
+	// Copy without overwriting, flush it to disk, and check every byte.
 	await fs.copyFile(from, to, constants.COPYFILE_EXCL);
 	try {
 		const handle = await open(to, 'r');
@@ -319,12 +339,21 @@ export async function recover(
 		for (const [index, move] of moves.entries()) {
 			const mine = events.filter((event) => 'move' in event && event.move === index);
 			if (mine.some((event) => 'done' in event || 'skipped' in event)) continue;
+			if (mine.length === 0) continue;
 			const committed = mine.some((event) => 'commit' in event);
-			if (!committed && !mine.some((event) => 'placed' in event)) continue;
-			for (const file of move.files) {
+			for (const [fileIndex, file] of move.files.entries()) {
 				const [from, to] = committed ? [at(file.from), at(file.to)] : [at(file.to), at(file.from)];
 				const inside = (await confined(rootReal, from)) && (await confined(rootReal, to));
-				if (inside && (await sameFile(from, to))) await unlink(from);
+				const cutOff =
+					!committed &&
+					mine.some((event) => 'placing' in event && event.placing === fileIndex) &&
+					!mine.some((event) => 'placed' in event && event.placed === fileIndex);
+				if (!inside) continue;
+				if (await sameFile(from, to)) await unlink(from);
+				// A copy the crash cut short is ours (runBatch saw nothing there before logging it), and
+				// its source is still whole.
+				else if (cutOff && (await lstat(at(file.from)).catch(() => undefined)))
+					await rm(at(file.to), { force: true });
 			}
 			await journal.write(
 				committed
@@ -348,13 +377,23 @@ export async function lastMove(
 	root: string
 ): Promise<{ journal: Journal; moved: PlannedMove[] } | undefined> {
 	const batches = await Journal.load(dir);
-	const undone = new Set(batches.flatMap(({ journal }) => journal.batch.undoes ?? []));
-	for (const { journal, events } of batches.toReversed()) {
-		const { batch } = journal;
-		if (batch.root !== root || batch.kind !== 'move' || undone.has(batch.id)) continue;
-		const moved = batch.moves.filter((_, index) =>
+	const done = ({ journal, events }: (typeof batches)[number]) =>
+		journal.batch.moves.filter((_, index) =>
 			events.some((event) => 'move' in event && event.move === index && 'done' in event)
 		);
+	// Each photo an undo put back, as `<batch it undid>:<id the photo had before that batch>`. An
+	// undo cut off or blocked partway leaves the rest of its batch to undo again.
+	const putBack = new Set(
+		batches.flatMap((loaded) => {
+			const { undoes } = loaded.journal.batch;
+			return undoes ? done(loaded).map((move) => `${undoes}:${move.newId}`) : [];
+		})
+	);
+	for (const loaded of batches.toReversed()) {
+		const { journal } = loaded;
+		const { batch } = journal;
+		if (batch.root !== root || batch.kind !== 'move') continue;
+		const moved = done(loaded).filter((move) => !putBack.has(`${batch.id}:${move.id}`));
 		if (moved.length === 0) continue;
 		return { journal, moved };
 	}
