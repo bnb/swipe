@@ -14,12 +14,14 @@
 	const decided = $derived(culler.list.filter((item) => own(culler.decisions, item.id)).length);
 	const progress = $derived(culler.list.length === 0 ? 0 : decided / culler.list.length);
 	const position = $derived(Math.min(culler.cursor + 1, culler.list.length));
+	// "+" while the folder is still being listed.
+	const total = $derived(`${culler.list.length}${culler.complete ? "" : "+"}`);
 	const showHint = $derived(culler.settings?.hintSeen === false);
 	const counters = $derived(
 		[
 			culler.streak > 1 && `${culler.streak} in a row`,
 			culler.pace > 0 && `${Math.round(culler.pace)}/min`,
-			`${position} of ${culler.list.length}`
+			`${position} of ${total}`
 		]
 			.filter(Boolean)
 			.join(' · ')
@@ -66,7 +68,7 @@
 	<p
 		class="absolute top-3 left-1/2 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-xs whitespace-nowrap text-neutral-300"
 	>
-		{filterLabel[culler.filter]} · {position} of {culler.list.length}
+		{filterLabel[culler.filter]} · {position} of {total}
 	</p>
 {/if}
 

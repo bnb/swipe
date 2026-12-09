@@ -27,7 +27,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import writeFileAtomic from 'write-file-atomic';
 import type { PlannedMove } from '../shared/move-plan.ts';
 import { confined } from './confine.ts';
-import { listFiles } from './folder.ts';
+import { listFiles } from './index/list.ts';
 import { emit } from './log.ts';
 
 export interface MoveBatch {

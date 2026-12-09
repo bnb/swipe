@@ -5,7 +5,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { testExifTool } from '../../test/exiftool.ts';
 import { writeFixture } from '../../test/fixtures/generate.ts';
 import { PreviewCache } from './cache.ts';
-import { Folder, listItems } from './folder.ts';
+import { Folder } from './folder.ts';
+import { listItems } from './index/list.ts';
 import { servedPath } from './serve.ts';
 
 const exiftool = testExifTool();

@@ -69,6 +69,16 @@ export interface FolderSnapshot {
 	canUndoMove: boolean;
 	/** Set when the saved decisions couldn't be read and were put aside. */
 	setAside?: boolean;
+	/** Whether every photo is in `items`; the rest arrive as `FolderItems` while it's listed. */
+	complete: boolean;
+}
+
+/** Photos from the next part of a folder being listed, to merge in with `mergeItems`. */
+export interface FolderItems {
+	path: string;
+	items: Item[];
+	/** Set on the last part, once the whole folder is listed. */
+	complete: boolean;
 }
 
 export type OpenResult =
@@ -155,6 +165,7 @@ export interface SwipeApi {
 	onMenu(listener: (action: MenuAction) => void): () => void;
 	onOpenPath(listener: (path: string) => void): () => void;
 	onFolderChanged(listener: (items: Item[]) => void): () => void;
+	onFolderItems(listener: (batch: FolderItems) => void): () => void;
 	onMoveProgress(listener: (done: number, total: number) => void): () => void;
 	harness: boolean;
 }

@@ -31,6 +31,12 @@ const config: ForgeConfig = {
 					target: 'main'
 				},
 				{
+					// The utility process that lists folders, forked by main as worker.cjs.
+					entry: 'src/main/index/worker.ts',
+					config: 'vite.main.config.mts',
+					target: 'main'
+				},
+				{
 					entry: 'src/preload.ts',
 					config: 'vite.preload.config.mts',
 					target: 'preload'

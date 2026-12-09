@@ -3,12 +3,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultMoveFolders } from '../shared/move-plan.ts';
-import type { Item } from '../shared/types.ts';
+import type { FolderItems, Item } from '../shared/types.ts';
 import { testExifTool } from '../../test/exiftool.ts';
 import { writeFixture } from '../../test/fixtures/generate.ts';
 import { PreviewCache } from './cache.ts';
+import { indexFolder } from './index/list.ts';
 import { Journal } from './move.ts';
-import { Shoot } from './shoot.ts';
+import { Shoot, type ShootDeps } from './shoot.ts';
 import { Store } from './store.ts';
 
 const exiftool = testExifTool();
@@ -16,11 +17,13 @@ let base: string;
 let photos: string;
 let shoot: Shoot;
 let changes: Item[][];
+let parts: FolderItems[];
 
 beforeEach(async () => {
 	base = await mkdtemp(join(tmpdir(), 'swipe-shoot-'));
 	photos = join(base, 'photos');
 	changes = [];
+	parts = [];
 	await writeFixture(photos, {
 		files: [
 			{ name: 'DSC_0001.JPG', kind: 'jpeg', width: 120, height: 80 },
@@ -84,6 +87,69 @@ describe('Shoot.open', () => {
 		expect(through).toMatchObject({ ok: false, reason: 'It could not be read' });
 	});
 
+	it('should answer with the first folder of a card and pass on the rest as it is listed', async () => {
+		// Arrange
+		const card = await writeCard();
+
+		// Act
+		const result = await shoot.open(card);
+		await shoot.idle();
+
+		// Assert
+		expect(result.ok && result.folder).toMatchObject({
+			items: [{ id: 'dcim/100msdcf/dsc00001' }],
+			complete: false
+		});
+		expect(parts).toMatchObject([
+			{ path: card, items: [{ id: 'dcim/101msdcf/dsc00002' }], complete: false },
+			{ path: card, items: [], complete: true }
+		]);
+	});
+
+	it('should open an empty folder as complete', async () => {
+		// Arrange
+		await writeFixture(join(base, 'empty'), { files: [] });
+
+		// Act
+		const result = await shoot.open(join(base, 'empty'));
+
+		// Assert
+		expect(result.ok && result.folder).toMatchObject({ items: [], complete: true });
+		expect(parts).toEqual([]);
+	});
+
+	it('should stop passing on a folder once another one opens', async () => {
+		// Arrange
+		const card = await writeCard();
+		const gate = Promise.withResolvers<void>();
+		shoot = make(held(gate.promise));
+		await shoot.open(card);
+
+		// Act
+		await shoot.open(photos);
+		gate.resolve();
+		await shoot.idle();
+
+		// Assert
+		expect(parts.filter((part) => part.path === card)).toEqual([]);
+	});
+
+	it('should keep what it listed when the folder goes away halfway', async () => {
+		// Arrange
+		const card = await writeCard();
+		const gate = Promise.withResolvers<void>();
+		shoot = make(held(gate.promise));
+		const result = await shoot.open(card);
+
+		// Act
+		gate.reject(new Error('EIO'));
+		await shoot.idle();
+
+		// Assert
+		expect(result.ok && result.folder.items).toHaveLength(1);
+		expect(parts).toEqual([{ path: card, items: [], complete: true }]);
+	});
+
 	it('should refuse work for a folder that is not the open one', async () => {
 		// Arrange
 		await shoot.open(photos);
@@ -142,6 +208,7 @@ describe('Shoot watching', () => {
 	it('should tell the window about photos added behind its back', async () => {
 		// Arrange
 		await shoot.open(photos);
+		await shoot.idle();
 
 		// Act
 		await writeFixture(photos, {
@@ -264,6 +331,27 @@ describe('Shoot.recover', () => {
 });
 
 describe('Shoot.exportRatings', () => {
+	it('should wait for the whole folder to be listed, so photos listed late get theirs too', async () => {
+		// Arrange: both photos were decided last time.
+		const card = await writeCard();
+		await shoot.open(card);
+		await shoot.idle();
+		await shoot.decide(card, 'dcim/100msdcf/dsc00001', { decision: 'hot', at: 1, ms: 1 });
+		await shoot.decide(card, 'dcim/101msdcf/dsc00002', { decision: 'not', at: 1, ms: 1 });
+		await shoot.close();
+		const gate = Promise.withResolvers<void>();
+		shoot = make(held(gate.promise));
+		await shoot.open(card);
+
+		// Act
+		const exported = shoot.exportRatings(card);
+		gate.resolve();
+		const result = await exported;
+
+		// Assert
+		expect(result).toEqual({ written: 2, cleared: 0, failed: [] });
+	});
+
 	it('should write sidecars for decided photos', async () => {
 		// Arrange
 		await shoot.open(photos);
@@ -297,7 +385,7 @@ describe('Shoot.exportRatings', () => {
 
 // Helpers
 
-function make(): Shoot {
+function make(index: ShootDeps['index'] = indexFolder): Shoot {
 	const store = new Store(join(base, 'data'), () => undefined, 5);
 	return new Shoot({
 		store,
@@ -305,7 +393,33 @@ function make(): Shoot {
 		cache: new PreviewCache(join(base, 'previews'), 10_000_000),
 		urls: { urlFor: (path) => path, previewUrlFor: (id) => id },
 		journals: join(base, 'moves'),
+		index,
+		onItems: (part) => parts.push(part),
 		onChanged: (items) => changes.push(items),
 		onMoveProgress: () => undefined
 	});
+}
+
+/** A card with one photo in each of two folders. */
+async function writeCard(): Promise<string> {
+	const card = join(base, 'card');
+	await writeFixture(card, {
+		files: [
+			{ name: 'DCIM/100MSDCF/DSC00001.JPG', kind: 'jpeg', width: 60, height: 40 },
+			{ name: 'DCIM/101MSDCF/DSC00002.JPG', kind: 'jpeg', width: 60, height: 40 }
+		]
+	});
+	return card;
+}
+
+/** Lists a folder, but holds every part after the first until `gate` settles. */
+function held(gate: Promise<void>): ShootDeps['index'] {
+	return async function* (root) {
+		let first = true;
+		for await (const items of indexFolder(root)) {
+			if (!first) await gate;
+			first = false;
+			yield items;
+		}
+	};
 }

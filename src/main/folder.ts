@@ -1,8 +1,8 @@
 import { constants } from 'node:fs';
-import { access, readdir, realpath, stat } from 'node:fs/promises';
+import { access, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ExifTool, Tags } from 'exiftool-vendored';
-import { pairFiles } from '../shared/pairing.ts';
+import { mergeItems } from '../shared/pairing.ts';
 import type { ImageSource, Item, ItemMeta, Prepared } from '../shared/types.ts';
 import { PreviewCache } from './cache.ts';
 import { isWithin } from './confine.ts';
@@ -15,59 +15,6 @@ export interface FolderDeps {
 	urlFor: (path: string) => string;
 	/** URL the renderer loads an item's RAW preview from; it resolves through `Folder.preview`. */
 	previewUrlFor: (id: string) => string;
-}
-
-/**
- * Folders that are an app's own database, never a shoot: opening Pictures must not wander into
- * a Lightroom or Photos library, let alone move anything inside one.
- */
-export const packageExtensions =
-	/\.(lrlibrary|lrdata|lrcat-data|photoslibrary|aplibrary|cosessiondb|app)$/i;
-
-/**
- * Every file under `root`, as `/`-separated paths relative to it. Subfolders (a card's
- * DCIM/100MSDCF) are included; a folder reached twice, through a link loop or two links to one
- * place, is read once. Symlinked files are followed wherever they point, since moving one moves
- * only the link. A symlinked folder is entered only if it resolves inside `root`: anything
- * listed may be moved, and files elsewhere are never the open folder's to move. Hidden files
- * and folders are skipped, except AppleDouble files. Only the root failing to read is an error.
- */
-export async function listFiles(root: string): Promise<string[]> {
-	const files: string[] = [];
-	const seen = new Set<string>();
-	const rootReal = await realpath(root);
-	const visit = async (relative: string): Promise<void> => {
-		const absolute = join(root, relative);
-		const real = await realpath(absolute);
-		if (seen.has(real)) return;
-		seen.add(real);
-		const entries = await readdir(absolute, { withFileTypes: true }).catch((error: unknown) => {
-			if (!relative) throw error;
-			return [];
-		});
-		for (const entry of entries) {
-			// AppleDouble files (`._name`) are listed so a move takes them along; pairing skips them.
-			const appleDouble = entry.name.startsWith('._');
-			if (entry.name.startsWith('.') && !appleDouble) continue;
-			const child = relative ? `${relative}/${entry.name}` : entry.name;
-			const target = entry.isSymbolicLink()
-				? await stat(join(absolute, entry.name)).catch(() => undefined)
-				: entry;
-			if (target?.isFile()) files.push(child);
-			else if (target?.isDirectory() && !appleDouble && !packageExtensions.test(entry.name)) {
-				const outside =
-					entry.isSymbolicLink() && !isWithin(rootReal, await realpath(join(absolute, entry.name)));
-				if (!outside) await visit(child);
-			}
-		}
-	};
-	await visit('');
-	return files;
-}
-
-/** Lists a folder's photos. Only names are read here; file contents wait for `prepare`. */
-export async function listItems(path: string): Promise<Item[]> {
-	return pairFiles(await listFiles(path));
 }
 
 const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -90,6 +37,15 @@ export class Folder {
 		this.deps = deps;
 		this.#byId = new Map(items.map((item) => [item.id, item]));
 		this.#served = this.#listed(items);
+	}
+
+	/** Takes in photos from the next part of the folder as it's listed. */
+	addItems(items: Item[]): void {
+		this.items = mergeItems(this.items, items);
+		for (const item of items) {
+			this.#byId.set(item.id, item);
+			for (const file of [item.jpeg, item.raw]) if (file) this.#served.add(join(this.path, file));
+		}
 	}
 
 	#listed(items: Item[]): Set<string> {

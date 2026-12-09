@@ -60,7 +60,8 @@ export const Result: Story = {
 					items: [],
 					decisions: {},
 					exported: 397,
-					canUndoMove: true
+					canUndoMove: true,
+					complete: true
 				}
 			}
 		}

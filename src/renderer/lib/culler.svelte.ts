@@ -10,6 +10,7 @@ import {
 	undo,
 	type Session
 } from '../../shared/session.ts';
+import { mergeItems } from '../../shared/pairing.ts';
 import { pace } from '../../shared/stats.ts';
 import type {
 	Decision,
@@ -17,6 +18,7 @@ import type {
 	Decisions,
 	ExportResult,
 	Filter,
+	FolderItems,
 	FolderRecords,
 	FolderSnapshot,
 	Item,
@@ -90,7 +92,12 @@ export class Culler {
 	/** Frames where the photo at the cursor had been decoded yet nothing was drawn. */
 	blankFrames = $state(0);
 	cache: ImageCache | undefined;
+	/** Whether every photo of the folder is in `items`; the rest arrive while it's listed. */
+	complete = $state(true);
+	/** Parts of a folder that arrived before the folder itself was shown. */
+	#early: FolderItems[] = [];
 	#others: FolderRecords[] = [];
+	#othersLoading: Promise<void> | undefined;
 	/** Totals from every other folder, counted once per open instead of on every key. */
 	#otherTotals = { culls: 0, supers: 0, finished: 0 };
 	#shownAt = 0;
@@ -136,7 +143,7 @@ export class Culler {
 	}
 
 	get done(): boolean {
-		return this.list.length > 0 && this.session.cursor >= this.list.length;
+		return this.complete && this.list.length > 0 && this.session.cursor >= this.list.length;
 	}
 
 	/** Metadata for the photo at the cursor, once it has been read. */
@@ -167,34 +174,76 @@ export class Culler {
 		this.cache = undefined;
 		this.status = { kind: 'loading', path };
 		this.showStats = false;
-		const [result, records] = await Promise.all([this.api.openFolder(path), this.api.allRecords()]);
+		const [result, settings] = await Promise.all([this.api.openFolder(path), this.api.settings()]);
 		if (!result.ok) {
+			this.#early = [];
 			this.status = { kind: 'error', path: result.path, reason: result.reason };
 			return;
 		}
 		const { folder } = result;
-		this.#others = records.filter((record) => record.path !== folder.path);
 		if (folder.setAside) {
 			toast("This folder's saved decisions couldn't be read, so they were set aside.");
 		}
+		this.#others = [];
 		this.#otherTotals = { culls: 0, supers: 0, finished: 0 };
+		this.streak = 0;
+		this.sessionCulls = 0;
+		this.sessionUndos = 0;
+		this.recent = [];
+		this.settings = settings;
+		this.#othersLoading = undefined;
+		this.#load(folder);
+	}
+
+	/**
+	 * Reads every other folder's decisions, once per open. They only feed stats and achievements,
+	 * so this waits for the first photo to paint, or for stats to open.
+	 */
+	#loadOthers(): Promise<void> {
+		this.#othersLoading ??= this.#readOthers(this.folderPath);
+		return this.#othersLoading;
+	}
+
+	async #readOthers(path: string | undefined): Promise<void> {
+		const records = await this.api.allRecords();
+		if (this.folderPath !== path) return;
+		this.#others = records.filter((record) => record.path !== path);
 		for (const other of this.#others) {
 			const decisions = Object.values(other.decisions);
 			this.#otherTotals.culls += decisions.length;
 			this.#otherTotals.supers += decisions.filter((record) => record.decision === 'super').length;
 			if (other.itemCount > 0 && decisions.length >= other.itemCount) this.#otherTotals.finished++;
 		}
-		this.streak = 0;
-		this.sessionCulls = 0;
-		this.sessionUndos = 0;
-		this.recent = [];
-		this.settings = await this.api.settings();
-		this.#load(folder);
+	}
+
+	/**
+	 * Takes in photos from the next part of the folder as it's listed. The photo on screen stays
+	 * on screen; one whose part came first and was all decided gives way to the first undecided.
+	 */
+	folderItems(batch: FolderItems): void {
+		if (this.status.kind === 'loading') {
+			this.#early.push(batch);
+			return;
+		}
+		if (batch.path !== this.folderPath) return;
+		this.complete = batch.complete;
+		if (batch.items.length === 0) return;
+		const here = this.current?.id;
+		this.items = mergeItems(this.items, batch.items);
+		this.list =
+			this.filter === 'all'
+				? this.items
+				: mergeItems(this.list, filterItems(batch.items, this.session.decisions, this.filter));
+		const index = here === undefined ? -1 : this.list.findIndex((item) => item.id === here);
+		const cursor = index === -1 ? resumeCursor(this.list, this.session.decisions) : index;
+		this.session = { ...this.session, cursor };
+		this.#refocus();
 	}
 
 	/** Shows a folder's photos and decisions, starting at the first undecided photo. */
 	#load(folder: FolderSnapshot): void {
 		this.cache?.dispose();
+		this.complete = folder.complete;
 		this.items = folder.items;
 		this.filter = 'all';
 		this.list = folder.items;
@@ -217,6 +266,7 @@ export class Culler {
 		});
 		this.status = { kind: 'ready', path: folder.path };
 		this.#refocus();
+		for (const batch of this.#early.splice(0)) this.folderItems(batch);
 	}
 
 	/**
@@ -390,6 +440,7 @@ export class Culler {
 	painted(id: string, drewPicture: boolean, drew = false): void {
 		const pending = this.#pendingPaint;
 		if (!drewPicture && pending?.preloaded && pending.id === id) this.blankFrames++;
+		if (drewPicture && !this.#othersLoading) this.whenPainted(() => void this.#loadOthers());
 		if (!pending || pending.id !== id || !drewPicture) return;
 		this.#pendingPaint = undefined;
 		pending.drew = drew;
@@ -430,9 +481,10 @@ export class Culler {
 		for (const work of this.#afterPaint.splice(0)) setTimeout(work, 0);
 	}
 
-	allRecords(): FolderRecords[] {
+	async allRecords(): Promise<FolderRecords[]> {
 		const path = this.folderPath;
 		if (!path) return this.#others;
+		await this.#loadOthers();
 		// A photo decided before its metadata was read gets it now that it's known.
 		const decisions = Object.fromEntries(
 			Object.entries(this.session.decisions).map(([id, record]) => {

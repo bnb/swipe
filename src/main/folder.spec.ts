@@ -6,7 +6,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { writeFixture } from '../../test/fixtures/generate.ts';
 import { testExifTool } from '../../test/exiftool.ts';
 import { PreviewCache } from './cache.ts';
-import { Folder, listFiles, listItems } from './folder.ts';
+import { Folder } from './folder.ts';
+import { listItems } from './index/list.ts';
 
 const exiftool = testExifTool();
 let dir: string;
@@ -66,100 +67,6 @@ afterAll(async () => {
 	await rm(dir, { recursive: true, force: true });
 });
 
-describe('listItems', () => {
-	it('should list photos and pairs, skipping everything else', async () => {
-		// Act
-		const items = await listItems(photos);
-
-		// Assert
-		expect(items.map((item) => [item.jpeg, item.raw])).toEqual([
-			[undefined, 'A7_0002.ARW'],
-			['BROKEN.JPG', undefined],
-			['DSC_0001.JPG', 'dsc_0001.nef'],
-			['GONE.JPG', undefined],
-			['LINE\nBREAK.JPG', undefined],
-			['LOCKED.JPG', undefined],
-			[undefined, 'NOPREVIEW.DNG'],
-			['PORTRAIT.JPG', undefined]
-		]);
-	});
-
-	it('should fail for a folder that does not exist', async () => {
-		// Assert
-		await expect(listItems(join(dir, 'missing'))).rejects.toThrow(/ENOENT/);
-	});
-});
-
-describe('listFiles', () => {
-	it('should walk card subfolders, follow symlinks once and skip app libraries and hidden files', async () => {
-		// Arrange
-		const card = join(dir, 'card');
-		await writeFixture(card, {
-			files: [
-				{ name: 'DCIM/100MSDCF/DSC_0001.JPG', kind: 'jpeg', width: 60, height: 40 },
-				{ name: 'DCIM/100MSDCF/loop', kind: 'symlink', target: '../..' },
-				{ name: 'DCIM/again', kind: 'symlink', target: '100MSDCF' },
-				{ name: 'linked.JPG', kind: 'symlink', target: 'DCIM/100MSDCF/DSC_0001.JPG' },
-				{ name: 'broken.JPG', kind: 'symlink', target: 'nowhere.JPG' },
-				{ name: 'Lightroom Library.lrlibrary/originals/X.ARW', kind: 'text' },
-				{ name: '.Trashes/old.JPG', kind: 'text' },
-				{ name: 'DCIM/100MSDCF/._DSC_0001.JPG', kind: 'text' },
-				{ name: '._odd/DSC_0002.JPG', kind: 'text' }
-			]
-		});
-
-		// Act
-		const files = await listFiles(card);
-
-		// Assert
-		expect(files.toSorted()).toEqual([
-			'DCIM/100MSDCF/._DSC_0001.JPG',
-			'DCIM/100MSDCF/DSC_0001.JPG',
-			'linked.JPG'
-		]);
-	});
-
-	it('should not enter a symlinked folder that leads outside the opened one', async () => {
-		// Arrange: Pictures is linked into the card, and a folder inside the card is linked too.
-		const outside = join(dir, 'pictures');
-		const card = join(dir, 'linked-card');
-		await writeFixture(outside, { files: [{ name: 'PRIVATE.JPG', kind: 'text' }] });
-		await writeFixture(card, {
-			files: [
-				{ name: 'DSC_1.JPG', kind: 'text' },
-				{ name: 'inner/DSC_2.JPG', kind: 'text' },
-				{ name: 'pictures', kind: 'symlink', target: outside },
-				{ name: 'shortcut', kind: 'symlink', target: 'inner' }
-			]
-		});
-
-		// Act
-		const files = await listFiles(card);
-
-		// Assert
-		expect(files.toSorted()).toEqual(['DSC_1.JPG', 'inner/DSC_2.JPG']);
-	});
-
-	it('should skip a subfolder it may not read', async () => {
-		// Arrange
-		const card = join(dir, 'locked-card');
-		await writeFixture(card, {
-			files: [
-				{ name: 'A.JPG', kind: 'text' },
-				{ name: 'private/B.JPG', kind: 'text' }
-			]
-		});
-		await chmod(join(card, 'private'), 0o000);
-
-		// Act
-		const files = await listFiles(card);
-		await chmod(join(card, 'private'), 0o755);
-
-		// Assert
-		expect(files).toEqual(['A.JPG']);
-	});
-});
-
 describe('Folder.serves', () => {
 	it('should serve exactly the photo files it listed', async () => {
 		// Assert
@@ -168,6 +75,26 @@ describe('Folder.serves', () => {
 		expect(await folder.serves(join(photos, 'notes.txt'))).toBe(false);
 		expect(await folder.serves(join(photos, '..', 'outside.JPG'))).toBe(false);
 		expect(await folder.serves('/etc/hosts')).toBe(false);
+	});
+});
+
+describe('Folder.addItems', () => {
+	it('should serve and prepare photos from a part listed after the folder opened', async () => {
+		// Arrange
+		const items = await listItems(photos);
+		const later = new Folder(
+			photos,
+			items.filter((item) => item.id !== 'portrait'),
+			folder.deps
+		);
+
+		// Act
+		later.addItems(items.filter((item) => item.id === 'portrait'));
+
+		// Assert
+		expect(later.items).toEqual(items);
+		expect(await later.serves(join(photos, 'PORTRAIT.JPG'))).toBe(true);
+		expect((await later.prepare('portrait')).jpeg).toBeDefined();
 	});
 });
 
