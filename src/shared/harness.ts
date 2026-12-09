@@ -12,6 +12,8 @@ export interface Paint {
 	preloaded: boolean;
 	/** Whether no other key came before this one's frame, so its time is its own. */
 	isolated: boolean;
+	/** Whether the frame drew the picture, rather than showing one drawn ahead. */
+	drew: boolean;
 }
 
 /** An Event Timing entry, cut down to what explains a slow paint. */
@@ -46,6 +48,16 @@ export interface FrameTiming {
 export interface PaintTimings {
 	events: EventTiming[];
 	frames: FrameTiming[];
+}
+
+/** The few numbers the perf runner polls, cheap at any folder size, unlike `AppState`. */
+export interface PerfProbe {
+	total: number;
+	/** Files the window knows of, so a watcher test can see a new one arrive. */
+	files: number;
+	/** What the canvas on screen holds, `id:variant`, once a photo is drawn. */
+	drawn?: string;
+	paints: Paint[];
 }
 
 export type Screen = 'start' | 'loading' | 'error' | 'empty' | 'filtered-empty' | 'done' | 'viewer';

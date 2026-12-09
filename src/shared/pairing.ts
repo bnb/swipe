@@ -44,6 +44,8 @@ const kindOf = (ext: string) =>
 			: undefined;
 
 const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+/** Natural order, with case breaking ties, so names that differ only in case still sort one way. */
+const naturally = (a: string, b: string) => byName.compare(a, b) || a.localeCompare(b);
 
 /**
  * Groups a folder's files (paths relative to it, `/`-separated) into items: a JPEG and a RAW
@@ -68,7 +70,7 @@ export function pairFiles(paths: Iterable<string>): Item[] {
 		const item = items.get(id) ?? { id, name: base };
 		// Keep the first file of each kind in name order, so the choice doesn't depend on readdir order.
 		const current = item[kind];
-		if (current === undefined || byName.compare(path, current) < 0) item[kind] = path;
+		if (current === undefined || naturally(path, current) < 0) item[kind] = path;
 		items.set(id, item);
 	}
 	for (const { dir, name, path } of others) {
@@ -76,14 +78,12 @@ export function pairFiles(paths: Iterable<string>): Item[] {
 		for (let dot = name.lastIndexOf('.'); dot > 0; dot = name.lastIndexOf('.', dot - 1)) {
 			const item = items.get(join(dir, name.slice(0, dot)).toLowerCase());
 			if (!item) continue;
-			item.sidecars = [...(item.sidecars ?? []), path].toSorted(byName.compare);
+			item.sidecars = [...(item.sidecars ?? []), path].toSorted(naturally);
 			break;
 		}
 	}
 	for (const item of items.values()) {
 		item.name = split(splitPath(item.jpeg ?? item.raw ?? item.name).name).base;
 	}
-	return [...items.values()].toSorted(
-		(a, b) => byName.compare(a.id, b.id) || a.id.localeCompare(b.id)
-	);
+	return [...items.values()].toSorted((a, b) => naturally(a.id, b.id));
 }

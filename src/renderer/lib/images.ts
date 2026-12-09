@@ -6,6 +6,8 @@ import type {
 	Prepared,
 	SwipeApi
 } from '../../shared/types.ts';
+import type { Decode } from './decoders.ts';
+import { fit, type Size } from './fit.ts';
 
 export type Variant = 'jpeg' | 'raw';
 
@@ -21,16 +23,10 @@ export const primaryVariant = (item: Item): Variant => (item.jpeg ? 'jpeg' : 'ra
 
 const keyOf = (id: string, variant: Variant) => `${id}:${variant}`;
 
-/** Decode size: the source scaled down to fit the screen, so each bitmap holds screen pixels only. */
-function fit(source: ImageSource, box: { width: number; height: number }): ImageBitmapOptions {
-	const { width, height } = source;
-	if (!width || !height) return {};
-	const scale = Math.min(1, box.width / width, box.height / height);
-	return {
-		resizeWidth: Math.max(1, Math.round(width * scale)),
-		resizeHeight: Math.max(1, Math.round(height * scale)),
-		resizeQuality: 'high'
-	};
+/** Bytes a picture takes once decoded for `box`; the whole box when its size isn't known yet. */
+function decodedBytes(source: ImageSource | null | undefined, box: Size): number {
+	const { resizeWidth = box.width, resizeHeight = box.height } = source ? fit(source, box) : {};
+	return resizeWidth * resizeHeight * 4;
 }
 
 export interface ImageCacheOptions {
@@ -40,15 +36,22 @@ export interface ImageCacheOptions {
 	/** Called whenever a slot changes, so the view can redraw. */
 	onChange: () => void;
 	/** Device pixels to scale pictures down to. */
-	box: () => { width: number; height: number };
+	box: () => Size;
 	/** Pictures fetched and decoded at once. */
 	concurrency: number;
+	/** Fetches, decodes and scales one picture, off the main thread. */
+	decode: Decode;
+	/**
+	 * Decoded bytes the window may hold. Pictures closest to the cursor come first, and the one
+	 * at the cursor is always kept.
+	 */
+	maxBytes: number;
 }
 
 /**
- * Decoded pictures around the cursor. Each one is fetched, decoded off the main thread and
- * scaled to the screen before it's needed, so showing it is a single draw call. Pictures that
- * leave the window are released.
+ * Decoded pictures around the cursor. Each one is fetched, decoded and scaled to the screen in a
+ * worker before it's needed, so showing it is a single draw call. Pictures that leave the window
+ * are released.
  */
 export class ImageCache {
 	#slots = new Map<string, Slot>();
@@ -87,9 +90,16 @@ export class ImageCache {
 			want(item, primaryVariant(item));
 			if (raw && item.raw) want(item, 'raw');
 		}
-		this.#wanted = [...wanted.values()];
+		const box = this.options.box();
+		let bytes = 0;
+		this.#wanted = [...wanted.values()].filter(({ item, variant }, index) => {
+			const prepared = this.#resolved.get(item.id);
+			bytes += decodedBytes(prepared && prepared[variant], box);
+			return index === 0 || bytes <= this.options.maxBytes;
+		});
+		const kept = new Set(this.#wanted.map(({ item, variant }) => keyOf(item.id, variant)));
 		for (const [key, slot] of this.#slots) {
-			if (wanted.has(key)) continue;
+			if (kept.has(key)) continue;
 			if (slot.state === 'ready') slot.bitmap.close();
 			if (slot.state !== 'loading') this.#slots.delete(key);
 		}
@@ -177,12 +187,12 @@ export class ImageCache {
 			const source = variant === 'jpeg' ? prepared.jpeg : prepared.raw;
 			if (source === null) return { state: 'missing' };
 			if (!source) return { state: 'error', reason: prepared.error ?? 'Unreadable' };
-			const response = await fetch(source.url);
-			if (!response.ok) return { state: 'error', reason: 'Unreadable' };
-			const bitmap = await createImageBitmap(
-				await response.blob(),
-				fit(source, this.options.box())
-			);
+			const { url, width, height } = source;
+			const bitmap = await this.options.decode({
+				url,
+				size: { width, height },
+				box: this.options.box()
+			});
 			return { state: 'ready', bitmap };
 		} catch (error) {
 			return { state: 'error', reason: error instanceof Error ? error.message : String(error) };

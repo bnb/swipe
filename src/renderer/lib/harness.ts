@@ -1,4 +1,4 @@
-import type { AppState, PaintTimings, Screen } from '../../shared/harness.ts';
+import type { AppState, PaintTimings, PerfProbe, Screen } from '../../shared/harness.ts';
 import { own } from '../../shared/session.ts';
 import type { Culler } from './culler.svelte.ts';
 import { TimingBuffer, type LongAnimationFrame } from './paint-timing.ts';
@@ -16,6 +16,7 @@ declare global {
 			open: (path: string) => Promise<void>;
 			/** Event Timing and Long Animation Frame entries that overlap `start` to `end`. */
 			timings: (start: number, end: number) => PaintTimings;
+			perf: () => PerfProbe;
 		};
 	}
 }
@@ -27,6 +28,20 @@ function screenOf(culler: Culler): Screen {
 	if (culler.list.length === 0) return 'filtered-empty';
 	return culler.done ? 'done' : 'viewer';
 }
+
+const fileCount = (culler: Culler) =>
+	culler.items.reduce(
+		(sum, photo) =>
+			sum +
+			Number(Boolean(photo.jpeg)) +
+			Number(Boolean(photo.raw)) +
+			(photo.sidecars?.length ?? 0),
+		0
+	);
+
+/** What the canvas on screen holds, set by the draw call itself. */
+const drawn = () =>
+	document.querySelector<HTMLCanvasElement>('[data-viewer] canvas[data-shown]')?.dataset.drawn;
 
 /** Lets the harness read state and open folders. Only wired up when launched by the harness. */
 export function exposeHarness(culler: Culler): void {
@@ -71,6 +86,12 @@ export function exposeHarness(culler: Culler): void {
 			timings.addFrames(frames.takeRecords() as unknown as LongAnimationFrame[]);
 			return timings.during(start, end);
 		},
+		perf: () => ({
+			total: culler.list.length,
+			files: fileCount(culler),
+			drawn: drawn(),
+			paints: culler.paints
+		}),
 		state: () => {
 			const canvas = document.querySelector<HTMLElement>('[data-viewer]');
 			const item = culler.current;
@@ -84,14 +105,7 @@ export function exposeHarness(culler: Culler): void {
 				filter: culler.filter,
 				cursor: culler.cursor,
 				total: culler.list.length,
-				files: culler.items.reduce(
-					(sum, photo) =>
-						sum +
-						Number(Boolean(photo.jpeg)) +
-						Number(Boolean(photo.raw)) +
-						(photo.sidecars?.length ?? 0),
-					0
-				),
+				files: fileCount(culler),
 				current: item && {
 					id: item.id,
 					jpeg: item.jpeg,
@@ -104,7 +118,7 @@ export function exposeHarness(culler: Culler): void {
 							variant: canvas.dataset.variant,
 							state: canvas.dataset.state,
 							label: canvas.getAttribute('aria-label') ?? undefined,
-							drawn: canvas.querySelector('canvas')?.dataset.drawn
+							drawn: drawn()
 						}
 					: undefined,
 				info: culler.showInfo,
