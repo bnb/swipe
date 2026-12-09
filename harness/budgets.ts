@@ -27,12 +27,18 @@ export const budgets = {
 	},
 	listReadyMs: { limit: 1000, enforce: false, what: 'whole folder listed and in the window' },
 	openMainLagMs: { limit: 16, enforce: false, what: 'main event-loop delay during open, max' },
-	burstP95Ms: { limit: 16.7, enforce: false, what: '200 decisions at 10/s, key to paint p95' },
-	burstMaxMs: { limit: 33, enforce: false, what: '200 decisions at 10/s, key to paint max' },
+	burstP95Ms: { limit: 16.7, enforce: true, what: '200 decisions at 10/s, key to paint p95' },
+	burstMaxMs: { limit: 33, enforce: true, what: '200 decisions at 10/s, key to paint max' },
 	burstLongFrames: {
 		limit: 0,
 		enforce: true,
 		what: '200 decisions at 10/s, long animation frames'
+	},
+	burstFrameDraws: {
+		// A neighbour that finishes decoding within a frame of the key can't be drawn ahead in time.
+		limit: 4,
+		enforce: true,
+		what: '200 decisions at 10/s, ready photos drawn in their own frame instead of ahead'
 	},
 	fastBurstNotReady: {
 		limit: 4,

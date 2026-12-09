@@ -26,6 +26,8 @@ interface Burst {
 	/** Keys that painted; a key pressed before the last one painted never does. */
 	painted: number;
 	notReady: number;
+	/** Ready photos whose frame had to draw them, instead of swapping in one drawn ahead. */
+	frameDraws: number;
 	longFrames: number;
 	longFrameMaxMs: number;
 	mainLagMs: number;
@@ -74,7 +76,8 @@ async function seed(
 /** One launch of the app on `folder`, with helpers that read numbers out of it. */
 class Probe {
 	readonly session: AppSession;
-	readonly peaks = { mainRssMB: 0, rendererMB: 0, exiftoolMB: 0 };
+	/** Peaks over the run. The GPU process isn't budgeted, but it holds bitmaps drawn on canvases. */
+	readonly peaks = { mainRssMB: 0, rendererMB: 0, gpuMB: 0, exiftoolMB: 0 };
 
 	constructor(userData: string) {
 		this.session = new AppSession({ userData });
@@ -103,12 +106,14 @@ class Probe {
 	}
 
 	/** Memory now, also kept as peaks. */
-	async sample(): Promise<{ mainRssMB: number; rendererMB: number; exiftoolMB: number }> {
+	async sample(): Promise<Probe['peaks']> {
 		const { app } = this.session;
-		const [rss, renderer] = await app.evaluate(({ app: electron }) => [
-			process.memoryUsage().rss,
-			electron.getAppMetrics().find((metric) => metric.type === 'Tab')?.memory.workingSetSize ?? 0
-		]);
+		const [rss, renderer, gpu] = await app.evaluate(({ app: electron }) => {
+			const metrics = electron.getAppMetrics();
+			const workingSet = (type: string) =>
+				metrics.find((metric) => metric.type === type)?.memory.workingSetSize ?? 0;
+			return [process.memoryUsage().rss, workingSet('Tab'), workingSet('GPU')];
+		});
 		const pid = app.process().pid;
 		const children = execFileSync('ps', ['-A', '-o', 'ppid=,rss=,comm='], { encoding: 'utf8' })
 			.trim()
@@ -120,6 +125,7 @@ class Probe {
 		const now = {
 			mainRssMB: mb(rss),
 			rendererMB: mb(renderer * 1024),
+			gpuMB: mb(gpu * 1024),
 			exiftoolMB: mb(children.reduce((sum, [, kb]) => sum + Number(kb), 0) * 1024)
 		};
 		for (const key of Object.keys(now) as (keyof typeof now)[]) {
@@ -180,6 +186,7 @@ class Probe {
 			painted: paints.length,
 			// A key that came before the last one's frame never paints, so count only what painted ready.
 			notReady: 200 - paints.filter((paint) => paint.preloaded).length,
+			frameDraws: paints.filter((paint) => paint.preloaded && paint.drew).length,
 			longFrames: frames.length,
 			longFrameMaxMs: Math.round(Math.max(0, ...frames.map((frame) => frame.duration))),
 			mainLagMs: await this.mainLag()
@@ -276,7 +283,8 @@ async function measure(
 				openMainLagMs,
 				burstP95Ms: burst.p95,
 				burstMaxMs: burst.max,
-				burstLongFrames: burst.longFrames
+				burstLongFrames: burst.longFrames,
+				burstFrameDraws: burst.frameDraws
 			});
 			const fast = await probe.burst(40);
 			const after = await probe.sample();
@@ -306,6 +314,7 @@ async function measure(
 		await probe.sample();
 	} finally {
 		await probe.close();
+		Object.assign(raw.at(-1) ?? {}, { peaks: probe.peaks });
 		Object.assign(into, {
 			mainRssMB: Math.max(into.mainRssMB ?? 0, probe.peaks.mainRssMB),
 			rendererMB: Math.max(into.rendererMB ?? 0, probe.peaks.rendererMB),

@@ -12,6 +12,8 @@ export interface Paint {
 	preloaded: boolean;
 	/** Whether no other key came before this one's frame, so its time is its own. */
 	isolated: boolean;
+	/** Whether the frame drew the picture, rather than showing one drawn ahead. */
+	drew: boolean;
 }
 
 /** An Event Timing entry, cut down to what explains a slow paint. */

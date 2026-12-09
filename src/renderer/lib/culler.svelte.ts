@@ -40,6 +40,7 @@ interface PendingPaint {
 	id: string;
 	preloaded: boolean;
 	isolated: boolean;
+	drew?: boolean;
 }
 
 /** Decisions per minute are measured over this many recent decisions. */
@@ -382,12 +383,16 @@ export class Culler {
 		void this.#saveSettings({ moveFolders: { ...this.settings.moveFolders, [decision]: name } });
 	}
 
-	/** Called by the view once it has drawn whatever is at the cursor. */
-	painted(id: string, drewPicture: boolean): void {
+	/**
+	 * Called by the view once whatever is at the cursor is on screen. `drew` says whether the
+	 * picture was drawn in this frame, rather than drawn ahead and swapped in.
+	 */
+	painted(id: string, drewPicture: boolean, drew = false): void {
 		const pending = this.#pendingPaint;
 		if (!drewPicture && pending?.preloaded && pending.id === id) this.blankFrames++;
 		if (!pending || pending.id !== id || !drewPicture) return;
 		this.#pendingPaint = undefined;
+		pending.drew = drew;
 		this.#shownAt = performance.now();
 		// The frame with this draw goes out right after the next animation frame callback; a
 		// message posted from that callback runs once it has.
@@ -414,13 +419,13 @@ export class Culler {
 
 	#recordPaint(pending: PendingPaint): void {
 		if (this.#timing === pending) this.#timing = undefined;
-		const { id, start, preloaded, isolated } = pending;
+		const { id, start, preloaded, isolated, drew = false } = pending;
 		const ms = Math.round((performance.now() - start) * 10) / 10;
 		this.paints = [
 			...this.paints,
-			{ seq: ++this.#paintCount, id, start, ms, preloaded, isolated }
+			{ seq: ++this.#paintCount, id, start, ms, preloaded, isolated, drew }
 		].slice(-200);
-		this.api.log({ paint: { item: id, ms, preloaded, isolated } });
+		this.api.log({ paint: { item: id, ms, preloaded, isolated, drew } });
 		if (this.#timing || this.#pendingPaint) return;
 		for (const work of this.#afterPaint.splice(0)) setTimeout(work, 0);
 	}

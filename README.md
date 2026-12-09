@@ -51,7 +51,7 @@ node comes from `.node-version` (use fnm).
 ## how it's put together
 
 - `src/main`: Electron main process. lists a folder (names only, so the first photo shows before anything is read), reads metadata and pulls RAW previews out with [exiftool-vendored](https://github.com/photostructure/exiftool-vendored.js), caches previews on disk (2 GB, least recently used goes first), and keeps decisions in small JSON files. a decisions file that can't be read is renamed to `<name>.corrupt-<time>.json` and the folder starts fresh, with a one-line note. `shoot.ts` owns the open folder; `move.ts` is the journaled mover.
-- `src/renderer`: Svelte 5. a prefetch window around the cursor (12 ahead, 3 behind, RAWs decoded 3 ahead and 1 behind) decodes photos off the main thread at screen size, so showing one is a single canvas draw.
+- `src/renderer`: Svelte 5. a prefetch window around the cursor (12 ahead, 3 behind, RAWs decoded 3 ahead and 1 behind, at most 128 MB decoded) decodes photos at screen size in four workers. the photos either side of the one on screen are drawn ahead on their own canvases, so a decision swaps which canvas shows and draws nothing in its frame.
 - `src/shared`: the pure parts, unit tested: pairing, the prefetch plan, decisions and undo, stats, achievements, XMP ratings, the move plan.
 - logs are [evlog](https://www.evlog.dev) wide events in `<app data>/logs`, one NDJSON file a day. every key press logs how long the next photo took to paint.
 
@@ -115,7 +115,7 @@ quit
 printf 'fixture core-flow\nopen\nkey ArrowRight\nhold Space\nscreenshot raw\nquit\n' | pnpm harness drive
 ```
 
-the state's `displayed.drawn` is set by the draw call itself, so it shows what was actually put on the canvas. screenshots and logs land in `harness/reports/drive-<time>/`.
+the state's `displayed.drawn` is set by the draw call itself on the canvas that's showing, so it shows what was actually put on screen. screenshots and logs land in `harness/reports/drive-<time>/`.
 
 ### perf
 

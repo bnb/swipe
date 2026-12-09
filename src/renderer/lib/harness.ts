@@ -41,7 +41,7 @@ const fileCount = (culler: Culler) =>
 
 /** What the canvas on screen holds, set by the draw call itself. */
 const drawn = () =>
-	document.querySelector<HTMLCanvasElement>('[data-viewer] canvas')?.dataset.drawn;
+	document.querySelector<HTMLCanvasElement>('[data-viewer] canvas[data-shown]')?.dataset.drawn;
 
 /** Lets the harness read state and open folders. Only wired up when launched by the harness. */
 export function exposeHarness(culler: Culler): void {

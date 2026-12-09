@@ -14,6 +14,7 @@ export default defineConfig({
 				'src/renderer/lib/fit.ts',
 				'src/renderer/lib/format.ts',
 				'src/renderer/lib/images.ts',
+				'src/renderer/lib/layers.ts',
 				'src/renderer/lib/paint-timing.ts'
 			],
 			exclude: ['src/main/main.ts', 'src/shared/types.ts', 'src/shared/harness.ts', '**/*.spec.ts'],

@@ -1,11 +1,18 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import type { Culler } from '$lib/culler.svelte.ts';
+	import { primaryVariant } from '$lib/images.ts';
+	import { Layers } from '$lib/layers.ts';
 
 	let { culler }: { culler: Culler } = $props();
 
-	let canvas = $state<HTMLCanvasElement>();
+	// The previous, current and next photos, each on its own canvas.
+	const count = 3;
+	let canvases = $state<HTMLCanvasElement[]>([]);
 	let size = $state({ width: 0, height: 0 });
+	const layers = new Layers<ImageBitmap>(count);
+	/** What each canvas holds, `id:variant`, for the harness and `dataset.drawn`. */
+	const keys = new Map<ImageBitmap, string>();
 
 	const item = $derived(culler.current);
 	const variant = $derived(culler.variant);
@@ -17,7 +24,8 @@
 	const file = $derived(item && (variant === 'raw' ? item.raw : (item.jpeg ?? item.raw)));
 
 	$effect(() => {
-		if (!canvas) return;
+		const [first] = canvases;
+		if (!first) return;
 		const observer = new ResizeObserver(([entry]) => {
 			const box = entry.devicePixelContentBoxSize?.[0];
 			size = box
@@ -27,34 +35,74 @@
 						height: Math.round(entry.contentRect.height * devicePixelRatio)
 					};
 		});
-		observer.observe(canvas, { box: 'device-pixel-content-box' });
+		observer.observe(first, { box: 'device-pixel-content-box' });
 		return () => observer.disconnect();
 	});
 
-	$effect(() => {
-		const context = canvas?.getContext('2d');
-		if (!canvas || !context || size.width === 0) return;
-		if (canvas.width !== size.width) canvas.width = size.width;
-		if (canvas.height !== size.height) canvas.height = size.height;
-		context.clearRect(0, 0, size.width, size.height);
-		// What the last draw call put on screen, for the harness to check against the cursor.
-		delete canvas.dataset.drawn;
-		const id = item?.id;
-		if (!id) return;
-		if (slot?.state !== 'ready') {
-			// A photo that can't be shown is settled too: its note is what the screen shows for it.
-			const settled = slot?.state === 'error' || slot?.state === 'missing';
-			untrack(() => culler.painted(id, settled));
-			return;
-		}
-		const { bitmap } = slot;
-		const scale = Math.min(size.width / bitmap.width, size.height / bitmap.height);
+	/** Draws `bitmap` centred on one canvas, which marks what it now holds. */
+	function draw(layer: number, bitmap: ImageBitmap, key: string): void {
+		const canvas = canvases[layer];
+		const context = canvas.getContext('2d');
+		if (!context) return;
+		context.clearRect(0, 0, canvas.width, canvas.height);
+		const scale = Math.min(canvas.width / bitmap.width, canvas.height / bitmap.height);
 		const width = bitmap.width * scale;
 		const height = bitmap.height * scale;
 		context.imageSmoothingQuality = 'high';
-		context.drawImage(bitmap, (size.width - width) / 2, (size.height - height) / 2, width, height);
-		canvas.dataset.drawn = `${id}:${variant}`;
-		untrack(() => culler.painted(id, true));
+		context.drawImage(bitmap, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
+		canvas.dataset.drawn = key;
+	}
+
+	/** The ready pictures a decision or an undo moves to next, most likely first. */
+	function neighbours(): { bitmap: ImageBitmap; key: string }[] {
+		const { list, cursor, cache } = culler;
+		return [list[cursor + 1], list[cursor - 1]].flatMap((near) => {
+			if (!near) return [];
+			const nearVariant = primaryVariant(near);
+			const nearSlot = cache?.get(near.id, nearVariant);
+			return nearSlot?.state === 'ready'
+				? [{ bitmap: nearSlot.bitmap, key: `${near.id}:${nearVariant}` }]
+				: [];
+		});
+	}
+
+	/** Draws the neighbours onto canvases off screen, in a frame no decision is waiting on. */
+	function drawAhead(): void {
+		const near = neighbours();
+		for (const { layer, picture } of layers.ahead(near.map(({ bitmap }) => bitmap))) {
+			draw(layer, picture, near.find(({ bitmap }) => bitmap === picture)?.key ?? '');
+		}
+	}
+
+	$effect(() => {
+		if (canvases.length < count || size.width === 0) return;
+		if (canvases.some((canvas) => canvas.width !== size.width || canvas.height !== size.height)) {
+			// Resizing clears a canvas, so every layer has to be drawn again.
+			for (const canvas of canvases) {
+				canvas.width = size.width;
+				canvas.height = size.height;
+				delete canvas.dataset.drawn;
+			}
+			layers.clear();
+		}
+		const id = item?.id;
+		if (!id || slot?.state !== 'ready') {
+			layers.hide();
+			for (const canvas of canvases) delete canvas.dataset.shown;
+			// A photo that can't be shown is settled too: its note is what the screen shows for it.
+			const settled = slot?.state === 'error' || slot?.state === 'missing';
+			if (id) untrack(() => culler.painted(id, settled, false));
+			return;
+		}
+		const { bitmap } = slot;
+		const near = untrack(neighbours).map((neighbour) => neighbour.bitmap);
+		const { layer, draw: fresh } = layers.show(bitmap, near);
+		if (fresh) draw(layer, bitmap, `${id}:${variant}`);
+		for (const [index, canvas] of canvases.entries()) canvas.toggleAttribute('data-shown', index === layer);
+		untrack(() => {
+			culler.painted(id, true, fresh);
+			culler.whenPainted(drawAhead);
+		});
 	});
 </script>
 
@@ -67,7 +115,13 @@
 	data-variant={variant}
 	data-state={slot?.state ?? 'none'}
 >
-	<canvas bind:this={canvas} class="size-full" aria-hidden="true"></canvas>
+	{#each { length: count }, index (index)}
+		<canvas
+			bind:this={canvases[index]}
+			class="absolute inset-0 size-full opacity-0 will-change-[opacity] data-shown:opacity-100"
+			aria-hidden="true"
+		></canvas>
+	{/each}
 </div>
 
 {#if item && slot && slot.state !== 'ready'}

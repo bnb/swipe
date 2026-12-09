@@ -23,16 +23,19 @@ async function decode({ url, size, box }: DecodeRequest): Promise<ImageBitmap> {
 	try {
 		const { image } = await decoder.decode();
 		try {
-			const { codedWidth, codedHeight, displayWidth, displayHeight } = image;
-			return await createImageBitmap(
-				image,
-				fit(
-					size?.width
-						? size
-						: { width: displayWidth || codedWidth, height: displayHeight || codedHeight },
-					box
-				)
+			const { displayWidth: width, displayHeight: height } = image;
+			const { resizeWidth = width, resizeHeight = height } = fit(
+				size?.width ? size : { width, height },
+				box
 			);
+			// Drawn on a canvas here, the bitmap comes back on the GPU, so showing it doesn't
+			// upload 22 MB in the frame a decision is waiting on.
+			const canvas = new OffscreenCanvas(resizeWidth, resizeHeight);
+			const context = canvas.getContext('2d');
+			if (!context) throw new Error('No canvas to decode into');
+			context.imageSmoothingQuality = 'high';
+			context.drawImage(image, 0, 0, resizeWidth, resizeHeight);
+			return canvas.transferToImageBitmap();
 		} finally {
 			image.close();
 		}
