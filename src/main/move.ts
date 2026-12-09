@@ -18,6 +18,7 @@ import {
 	rm,
 	rmdir,
 	stat,
+	statfs,
 	symlink,
 	unlink,
 	utimes
@@ -59,9 +60,17 @@ export interface MoveOutcome {
 export interface MoveFs {
 	link: (from: string, to: string) => Promise<void>;
 	copyFile: (from: string, to: string, mode: number) => Promise<void>;
+	/** The real statfs unless a test stands in a volume of another kind. */
+	statfs?: (path: string) => Promise<{ type: number }>;
 }
 
 const defaultFs: MoveFs = { link, copyFile };
+
+/**
+ * Linux's magic numbers for FAT and exFAT volumes, which refuse hard links with EPERM, the same
+ * error a locked file gives. Only on these is EPERM a reason to copy instead.
+ */
+const fatVolumes = new Set([0x4d44, 0x2011bab0]);
 
 const errorCode = (error: unknown) => (error as NodeJS.ErrnoException).code;
 
@@ -380,7 +389,12 @@ async function place(fs: MoveFs, from: string, to: string): Promise<'link' | 'co
 			return 'link';
 		} catch (error) {
 			// Another volume, or one without hard links (exFAT and FAT cards) gets a copy instead.
-			if (errorCode(error) !== 'EXDEV' && errorCode(error) !== 'ENOTSUP') throw error;
+			const code = errorCode(error);
+			const noLinks =
+				code === 'EXDEV' ||
+				code === 'ENOTSUP' ||
+				(code === 'EPERM' && fatVolumes.has((await (fs.statfs ?? statfs)(from)).type));
+			if (!noLinks) throw error;
 		}
 	}
 	// Copy without overwriting, flush it to disk, and check every byte.

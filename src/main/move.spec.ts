@@ -251,6 +251,30 @@ describe('runBatch', () => {
 		expect(await hashes()).toEqual(before);
 	});
 
+	it.each([
+		['FAT', 0x4d44],
+		['exFAT', 0x2011bab0]
+	])('should copy on a Linux %s card, where linking fails with EPERM', async (_kind, type) => {
+		// Arrange
+		await files({ 'DSC_1.JPG': 'jpeg bytes', 'DSC_1.NEF': 'raw bytes' });
+		const before = await hashes();
+		const card: MoveFs = {
+			link: () =>
+				Promise.reject(Object.assign(new Error('operation not permitted'), { code: 'EPERM' })),
+			copyFile,
+			statfs: () => Promise.resolve({ type })
+		};
+
+		// Act
+		const outcome = await move({ dsc_1: 'hot' }, card);
+
+		// Assert
+		expect(outcome.moved).toHaveLength(1);
+		expect((await hashes()).hash).toEqual(
+			renamed(before, { 'DSC_1.JPG': 'hot/DSC_1.JPG', 'DSC_1.NEF': 'hot/DSC_1.NEF' }).hash
+		);
+	});
+
 	it('should leave a photo whole when a file of it cannot be linked', async () => {
 		// Arrange: a locked RAW refuses the link.
 		await files({ 'DSC_1.JPG': 'jpeg', 'DSC_1.NEF': 'raw' });
