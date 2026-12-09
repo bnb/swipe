@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { ExifTool } from 'exiftool-vendored';
 import type { AppState } from '../src/shared/harness.ts';
-import { own } from '../src/shared/session.ts';
+import { own } from '../src/shared/own.ts';
 import type { Decision } from '../src/shared/types.ts';
 import { writeFixture, type FixtureFile, type FixtureSpec } from '../test/fixtures/generate.ts';
 import {

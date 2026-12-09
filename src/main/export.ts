@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import type { ExifTool } from 'exiftool-vendored';
 import type { ExportResult, Item } from '../shared/types.ts';
-import { own, setOwn } from '../shared/session.ts';
+import { own, setOwn } from '../shared/own.ts';
 import { clearedRating, ratingFor, sidecarName } from '../shared/xmp.ts';
 import type { FolderData } from './store.ts';
 

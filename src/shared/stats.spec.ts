@@ -1,6 +1,6 @@
 import { fc, it } from '@fast-check/vitest';
 import { describe, expect } from 'vitest';
-import { computeStats, maxDecisionMs, pace } from './stats.ts';
+import { computeStats, maxDecisionMs, pace, StatsTally } from './stats.ts';
 import type { Decision, DecisionRecord, ItemMeta } from './types.ts';
 
 describe('computeStats', () => {
@@ -119,6 +119,56 @@ describe('computeStats', () => {
 	});
 });
 
+describe('StatsTally', () => {
+	it('should combine with other tallies into stats over every decision', () => {
+		// Arrange
+		const here = new StatsTally();
+		const elsewhere = new StatsTally();
+		here.add(record('hot', { camera: 'ILCE-7M4' }, 800));
+		elsewhere.add(record('not', { camera: 'ILCE-7M4' }, 1200));
+
+		// Act
+		const stats = here.stats([elsewhere]);
+
+		// Assert
+		expect(stats.counts).toEqual({ hot: 1, not: 1, super: 0 });
+		expect(stats.medianMs).toBe(1000);
+		expect(stats.by.camera).toEqual([{ key: 'ILCE-7M4', total: 2, kept: 1, keepRate: 0.5 }]);
+	});
+
+	it('should count decisions without building the stats', () => {
+		// Arrange
+		const tally = new StatsTally();
+
+		// Act
+		for (const choice of ['super', 'hot', 'super'] as const) tally.add(record(choice));
+
+		// Assert
+		expect([tally.total, tally.count('super')]).toEqual([3, 2]);
+	});
+
+	it.prop([fc.array(entry()), fc.array(entry()), fc.array(entry())])(
+		'should always match a full recount after taking decisions in and back out',
+		(kept, removed, other) => {
+			// Arrange
+			const tally = new StatsTally();
+			const elsewhere = new StatsTally();
+			const records = (entries: Entry[]) =>
+				entries.map(([choice, meta, ms]) => record(choice, meta, ms));
+			const [keptRecords, removedRecords, otherRecords] = [kept, removed, other].map(records);
+			for (const one of [...removedRecords, ...keptRecords]) tally.add(one);
+			for (const one of otherRecords) elsewhere.add(one);
+
+			// Act
+			for (const one of removedRecords) tally.remove(one);
+
+			// Assert
+			expect(tally.stats()).toEqual(computeStats(keptRecords));
+			expect(tally.stats([elsewhere])).toEqual(computeStats([...keptRecords, ...otherRecords]));
+		}
+	);
+});
+
 describe('pace', () => {
 	it('should give decisions per minute between the first and last timestamp', () => {
 		// Arrange: 31 decisions, one every two seconds, span one minute.
@@ -143,6 +193,25 @@ describe('pace', () => {
 
 function record(choice: Decision, meta: ItemMeta = {}, ms = 1000): DecisionRecord {
 	return { decision: choice, at: 0, ms, meta };
+}
+
+type Entry = [Decision, ItemMeta, number];
+
+function entry(): fc.Arbitrary<Entry> {
+	const value = <T>(arbitrary: fc.Arbitrary<T>) => fc.option(arbitrary, { nil: undefined });
+	return fc.tuple(
+		decision(),
+		fc.record({
+			camera: value(fc.constantFrom('A', 'B')),
+			lens: value(fc.constantFrom('C', 'D')),
+			focalLength: value(fc.constantFrom(23, 35.4, 50)),
+			aperture: value(fc.constantFrom(1.8, 4)),
+			iso: value(fc.constantFrom(100, 6400)),
+			jpegBytes: value(fc.nat()),
+			rawBytes: value(fc.nat())
+		}),
+		fc.nat({ max: maxDecisionMs * 2 })
+	);
 }
 
 function decision() {

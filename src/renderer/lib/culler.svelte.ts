@@ -1,25 +1,15 @@
 import { toast } from 'svelte-sonner';
 import { newlyUnlocked, type Achievement, type Metrics } from '../../shared/achievements.ts';
 import type { Paint } from '../../shared/harness.ts';
-import {
-	decide,
-	filterItems,
-	own,
-	resumeCursor,
-	takeBack,
-	undo,
-	type Session
-} from '../../shared/session.ts';
+import { filterItems, resumeCursor, Session } from '../../shared/session.ts';
 import { mergeItems } from '../../shared/pairing.ts';
-import { pace } from '../../shared/stats.ts';
+import { computeStats, pace, StatsTally, type Stats } from '../../shared/stats.ts';
 import type {
 	Decision,
 	DecisionRecord,
-	Decisions,
 	ExportResult,
 	Filter,
 	FolderItems,
-	FolderRecords,
 	FolderSnapshot,
 	Item,
 	ItemMeta,
@@ -62,7 +52,8 @@ export class Culler {
 	items = $state.raw<Item[]>([]);
 	list = $state.raw<Item[]>([]);
 	filter = $state<Filter>('all');
-	session = $state.raw<Session>({ decisions: {}, undo: [], cursor: 0 });
+	session = $state.raw(new Session());
+	cursor = $state(0);
 	showRaw = $state(false);
 	showInfo = $state(false);
 	showStats = $state(false);
@@ -91,6 +82,8 @@ export class Culler {
 	/** The latest paint timings, newest last. */
 	paints = $state.raw<Paint[]>([]);
 	#paintCount = 0;
+	/** How long each recent achievements check took, in ms, newest last. Read by the perf runner. */
+	readonly achievementMs: number[] = [];
 	/** Frames where the photo at the cursor had been decoded yet nothing was drawn. */
 	blankFrames = $state(0);
 	cache: ImageCache | undefined;
@@ -98,10 +91,10 @@ export class Culler {
 	complete = $state(true);
 	/** Parts of a folder that arrived before the folder itself was shown. */
 	#early: FolderItems[] = [];
-	#others: FolderRecords[] = [];
 	#othersLoading: Promise<void> | undefined;
-	/** Totals from every other folder, counted once per open instead of on every key. */
-	#otherTotals = { culls: 0, supers: 0, finished: 0 };
+	/** Every other folder's decisions, folded once per open instead of on every key. */
+	#otherStats = new StatsTally();
+	#otherFinished = 0;
 	#shownAt = 0;
 	#pendingPaint: PendingPaint | undefined;
 	/** The paint being timed, from key down until its frame is out. */
@@ -132,20 +125,16 @@ export class Culler {
 		return this.status.kind === 'start' ? '' : folderName(this.status.path);
 	}
 
-	get cursor(): number {
-		return this.session.cursor;
-	}
-
 	get current(): Item | undefined {
-		return this.list[this.session.cursor];
+		return this.list[this.cursor];
 	}
 
-	get decisions(): Decisions {
+	get decisions(): ReadonlyMap<string, DecisionRecord> {
 		return this.session.decisions;
 	}
 
 	get done(): boolean {
-		return this.complete && this.list.length > 0 && this.session.cursor >= this.list.length;
+		return this.complete && this.list.length > 0 && this.cursor >= this.list.length;
 	}
 
 	/** Metadata for the photo at the cursor, once it has been read. */
@@ -186,8 +175,8 @@ export class Culler {
 		if (folder.setAside) {
 			toast("This folder's saved decisions couldn't be read, so they were set aside.");
 		}
-		this.#others = [];
-		this.#otherTotals = { culls: 0, supers: 0, finished: 0 };
+		this.#otherStats = new StatsTally();
+		this.#otherFinished = 0;
 		this.streak = 0;
 		this.sessionCulls = 0;
 		this.sessionUndos = 0;
@@ -209,13 +198,14 @@ export class Culler {
 	async #readOthers(path: string | undefined): Promise<void> {
 		const records = await this.api.allRecords();
 		if (this.folderPath !== path) return;
-		this.#others = records.filter((record) => record.path !== path);
-		for (const other of this.#others) {
+		for (const other of records) {
+			if (other.path === path) continue;
 			const decisions = Object.values(other.decisions);
-			this.#otherTotals.culls += decisions.length;
-			this.#otherTotals.supers += decisions.filter((record) => record.decision === 'super').length;
-			if (other.itemCount > 0 && decisions.length >= other.itemCount) this.#otherTotals.finished++;
+			for (const record of decisions) this.#otherStats.add(record);
+			if (other.itemCount > 0 && decisions.length >= other.itemCount) this.#otherFinished++;
 		}
+		// Reading the open folder's stats folds them now, after its first paint, not when stats open.
+		void this.session.stats;
 	}
 
 	/**
@@ -231,14 +221,13 @@ export class Culler {
 		this.complete = batch.complete;
 		if (batch.items.length === 0) return;
 		const here = this.current?.id;
+		const listed =
+			this.filter === 'all' ? batch.items : filterItems(batch.items, this.session, this.filter);
 		this.items = mergeItems(this.items, batch.items);
-		this.list =
-			this.filter === 'all'
-				? this.items
-				: mergeItems(this.list, filterItems(batch.items, this.session.decisions, this.filter));
+		this.list = this.filter === 'all' ? this.items : mergeItems(this.list, listed);
+		this.session.addToList(listed);
 		const index = here === undefined ? -1 : this.list.findIndex((item) => item.id === here);
-		const cursor = index === -1 ? resumeCursor(this.list, this.session.decisions) : index;
-		this.session = { ...this.session, cursor };
+		this.cursor = index === -1 ? resumeCursor(this.list, this.session) : index;
 		this.#refocus();
 	}
 
@@ -249,11 +238,10 @@ export class Culler {
 		this.items = folder.items;
 		this.filter = 'all';
 		this.list = folder.items;
-		this.session = {
-			decisions: folder.decisions,
-			undo: [],
-			cursor: resumeCursor(folder.items, folder.decisions)
-		};
+		const session = new Session(folder.decisions);
+		session.setList(folder.items);
+		this.session = session;
+		this.cursor = resumeCursor(folder.items, session);
 		this.exported = folder.exported;
 		this.canUndoMove = folder.canUndoMove;
 		this.cache = new ImageCache({
@@ -261,7 +249,11 @@ export class Culler {
 			folder: folder.path,
 			settings: this.settings.prefetch,
 			onChange: () => this.version++,
-			onMeta: () => this.metaVersion++,
+			onMeta: (id) => {
+				this.metaVersion++;
+				const meta = this.cache?.meta(id);
+				if (meta) session.addMeta(id, meta);
+			},
 			box: this.box,
 			concurrency: 4,
 			decode,
@@ -288,11 +280,11 @@ export class Culler {
 				? items
 				: [
 						...this.list.flatMap((item) => byId.get(item.id) ?? []),
-						...filterItems(added, this.session.decisions, this.filter)
+						...filterItems(added, this.session, this.filter)
 					];
+		this.session.setList(this.list);
 		const index = here === undefined ? -1 : this.list.findIndex((item) => item.id === here);
-		const cursor = index === -1 ? Math.min(this.session.cursor, this.list.length) : index;
-		this.session = { ...this.session, cursor };
+		this.cursor = index === -1 ? Math.min(this.cursor, this.list.length) : index;
 		this.cache?.forget(items);
 		this.#refocus();
 	}
@@ -304,8 +296,9 @@ export class Culler {
 		const now = Date.now();
 		const record = { decision, at: now, ms: Math.round(performance.now() - this.#shownAt) };
 		const meta = this.cache?.meta(item.id) ?? {};
-		const before = own(this.session.decisions, item.id);
-		this.session = decide(this.session, item.id, { ...record, meta });
+		const before = this.session.peek(item.id);
+		this.session.decide(item.id, { ...record, meta }, this.cursor);
+		this.cursor++;
 		this.#save(path, item.id, record, before);
 		this.streak++;
 		this.sessionCulls++;
@@ -321,23 +314,26 @@ export class Culler {
 		// they never slow it down.
 		this.whenPainted(() => {
 			if (!this.settings.hintSeen) void this.#saveSettings({ hintSeen: true });
+			const started = performance.now();
 			this.#checkAchievements();
+			this.achievementMs.push(performance.now() - started);
+			if (this.achievementMs.length > 200) this.achievementMs.shift();
 		});
 	}
 
 	undo(keyTime: number): void {
 		const path = this.folderPath;
 		if (!path || this.showStats) return;
-		const { session, reverted } = undo(this.session);
-		if (!reverted) return;
-		const before = own(this.session.decisions, reverted.id);
-		this.session = session;
-		const restored = own(session.decisions, reverted.id);
+		const undid = this.session.undoLast();
+		if (!undid) return;
+		const { reverted, undone } = undid;
+		this.cursor = reverted.cursor;
+		const restored = reverted.previous;
 		this.#save(
 			path,
 			reverted.id,
 			restored ? { decision: restored.decision, at: restored.at, ms: restored.ms } : null,
-			before
+			undone
 		);
 		this.streak = 0;
 		this.sessionUndos++;
@@ -357,12 +353,9 @@ export class Culler {
 		record: Omit<DecisionRecord, 'meta'> | null,
 		before: DecisionRecord | undefined
 	): void {
-		const unsaved = own(this.session.decisions, id);
+		const unsaved = this.session.peek(id);
 		this.api.decide(path, id, record).catch(() => {
-			if (this.folderPath !== path) return;
-			const session = takeBack(this.session, id, unsaved, before);
-			if (session === this.session) return;
-			this.session = session;
+			if (this.folderPath !== path || !this.session.takeBack(id, unsaved, before)) return;
 			toast.error("Couldn't save a decision, so it was taken back");
 		});
 	}
@@ -370,8 +363,11 @@ export class Culler {
 	setFilter(filter: Filter): void {
 		if (!this.folderPath) return;
 		this.filter = filter;
-		this.list = filterItems(this.items, this.session.decisions, filter);
-		this.session = { ...this.session, undo: [], cursor: 0 };
+		this.list = filterItems(this.items, this.session, filter);
+		this.session.setList(this.list);
+		// Undo would land on photos that may not be in the new list.
+		this.session.undo.length = 0;
+		this.cursor = 0;
 		this.showStats = false;
 		this.#refocus();
 	}
@@ -484,18 +480,15 @@ export class Culler {
 		for (const work of this.#afterPaint.splice(0)) setTimeout(work, 0);
 	}
 
-	async allRecords(): Promise<FolderRecords[]> {
-		const path = this.folderPath;
-		if (!path) return this.#others;
+	/** Stats for the open folder, if any, and for every folder. */
+	async stats(): Promise<{ folder?: Stats; all: Stats }> {
+		if (!this.folderPath) {
+			const records = await this.api.allRecords();
+			return { all: computeStats(records.flatMap((other) => Object.values(other.decisions))) };
+		}
 		await this.#loadOthers();
-		// A photo decided before its metadata was read gets it now that it's known.
-		const decisions = Object.fromEntries(
-			Object.entries(this.session.decisions).map(([id, record]) => {
-				const meta = Object.keys(record.meta).length > 0 ? record.meta : this.cache?.meta(id);
-				return [id, meta ? { ...record, meta } : record];
-			})
-		);
-		return [...this.#others, { path, itemCount: this.items.length, decisions }];
+		const { stats } = this.session;
+		return { folder: stats.stats(), all: stats.stats([this.#otherStats]) };
 	}
 
 	#expectPaint(keyTime: number): void {
@@ -516,7 +509,7 @@ export class Culler {
 	}
 
 	#refocus(): void {
-		this.cache?.focus(this.list, this.session.cursor, this.showRaw);
+		this.cache?.focus(this.list, this.cursor, this.showRaw);
 		if (!this.#pendingPaint) this.#shownAt = performance.now();
 	}
 
@@ -527,13 +520,12 @@ export class Culler {
 	}
 
 	#metrics(): Metrics {
-		const decisions = Object.values(this.session.decisions);
-		const finishedHere = this.items.length > 0 && decisions.length >= this.items.length;
+		const { size } = this.session.decisions;
+		const finishedHere = this.items.length > 0 && size >= this.items.length;
 		return {
-			totalCulls: this.#otherTotals.culls + decisions.length,
-			totalSupers:
-				this.#otherTotals.supers + decisions.filter((record) => record.decision === 'super').length,
-			foldersFinished: this.#otherTotals.finished + Number(finishedHere),
+			totalCulls: this.#otherStats.total + size,
+			totalSupers: this.#otherStats.count('super') + this.session.count('super'),
+			foldersFinished: this.#otherFinished + Number(finishedHere),
 			sessionCulls: this.sessionCulls,
 			sessionUndos: this.sessionUndos,
 			sessionUndoRate: this.sessionCulls === 0 ? 0 : this.sessionUndos / this.sessionCulls,

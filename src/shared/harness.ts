@@ -58,6 +58,8 @@ export interface PerfProbe {
 	/** What the canvas on screen holds, `id:variant`, once a photo is drawn. */
 	drawn?: string;
 	paints: Paint[];
+	/** How long each recent achievements check took, in ms, newest last. */
+	achievementMs: number[];
 }
 
 export type Screen = 'start' | 'loading' | 'error' | 'empty' | 'filtered-empty' | 'done' | 'viewer';

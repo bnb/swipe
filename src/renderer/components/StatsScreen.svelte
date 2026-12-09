@@ -1,21 +1,20 @@
 <script lang="ts">
 	import type { Achievement } from '../../shared/achievements.ts';
-	import { computeStats, type Breakdown } from '../../shared/stats.ts';
-	import type { FolderRecords } from '../../shared/types.ts';
+	import type { Breakdown, Stats } from '../../shared/stats.ts';
 	import * as ToggleGroup from '$lib/components/ui/toggle-group/index.ts';
 	import { Button } from '$lib/components/ui/button/index.ts';
 	import { decisionLabel, formatBytes, formatDuration, formatPercent } from '$lib/format.ts';
 
 	let {
-		folders,
-		current,
+		folder,
+		all,
 		achievements,
 		unlocked,
 		onclose
 	}: {
-		folders: FolderRecords[];
-		/** Path of the open folder, if any, for the "This folder" scope. */
-		current: string | undefined;
+		/** The open folder's stats, if one is open, for the "This folder" scope. */
+		folder: Stats | undefined;
+		all: Stats;
 		achievements: Achievement[];
 		unlocked: Record<string, string>;
 		onclose: () => void;
@@ -23,15 +22,10 @@
 
 	let scope = $state<'folder' | 'all'>('all');
 	$effect.pre(() => {
-		if (current) scope = 'folder';
+		if (folder) scope = 'folder';
 	});
 
-	const records = $derived(
-		folders
-			.filter((folder) => scope === 'all' || folder.path === current)
-			.flatMap((folder) => Object.values(folder.decisions))
-	);
-	const stats = $derived(computeStats(records));
+	const stats = $derived(scope === 'folder' && folder ? folder : all);
 	const sections: [keyof typeof stats.by, string][] = [
 		['camera', 'Camera'],
 		['lens', 'Lens'],
@@ -76,7 +70,7 @@
 		<header class="flex flex-wrap items-center justify-between gap-4">
 			<h1 id="stats-title" class="text-lg font-medium">Stats</h1>
 			<div class="flex items-center gap-3">
-				{#if current}
+				{#if folder}
 					<ToggleGroup.Root
 						type="single"
 						size="sm"

@@ -1,4 +1,4 @@
-import { own } from './session.ts';
+import { own } from './own.ts';
 import type { Decision, Decisions, Item, MoveFolders } from './types.ts';
 import { sidecarName } from './xmp.ts';
 

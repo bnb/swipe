@@ -187,7 +187,8 @@ export class AppSession {
 		await this.launch();
 	}
 
-	async exportRatings(): Promise<string> {
+	/** Exports and returns the toast's text. Allow longer than the default for 45,000 sidecars. */
+	async exportRatings(timeout?: number): Promise<string> {
 		// An earlier export's toast may still be up; only a new one answers this export.
 		await this.page.evaluate(() => {
 			for (const toast of document.querySelectorAll('[data-sonner-toast]'))
@@ -198,7 +199,7 @@ export class AppSession {
 		const toast = this.page
 			.locator('[data-sonner-toast]:not([data-harness-seen])')
 			.getByText(/^(Wrote|Couldn't write) /);
-		await toast.waitFor();
+		await toast.waitFor({ timeout });
 		return (await toast.textContent()) ?? '';
 	}
 

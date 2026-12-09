@@ -5,7 +5,7 @@ import { basename, join, resolve } from 'node:path';
 import { watch, type FSWatcher } from 'chokidar';
 import type { ExifTool } from 'exiftool-vendored';
 import { planMoves, validFolderName, type MovePlan } from '../shared/move-plan.ts';
-import { own } from '../shared/session.ts';
+import { own } from '../shared/own.ts';
 import type {
 	DecisionRecord,
 	ExportResult,

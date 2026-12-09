@@ -39,57 +39,125 @@ const groupKey: Record<keyof Stats['by'], (meta: ItemMeta) => string | undefined
 	iso: (meta) => (meta.iso === undefined ? undefined : `ISO ${meta.iso}`)
 };
 
-function breakdown(
-	records: DecisionRecord[],
-	key: (meta: ItemMeta) => string | undefined
-): Breakdown[] {
-	const groups = new Map<string, { total: number; kept: number }>();
-	for (const record of records) {
-		const name = key(record.meta);
-		if (name === undefined) continue;
-		const group = groups.get(name) ?? { total: 0, kept: 0 };
-		group.total++;
-		if (isKept(record.decision)) group.kept++;
-		groups.set(name, group);
-	}
-	return [...groups]
-		.map(([name, { total, kept }]) => ({ key: name, total, kept, keepRate: kept / total }))
-		.toSorted((a, b) => b.total - a.total || a.key.localeCompare(b.key));
+type Group = { total: number; kept: number };
+type Groups = Record<keyof Stats['by'], Map<string, Group>>;
+
+const groupNames = Object.keys(groupKey) as (keyof Stats['by'])[];
+
+/** Adds `by` to `into`'s entry for `key`, dropping the entry once it counts nothing. */
+function bump<K>(into: Map<K, number>, key: K, by: number): void {
+	const count = (into.get(key) ?? 0) + by;
+	if (count === 0) into.delete(key);
+	else into.set(key, count);
 }
 
-function median(values: number[]): number | undefined {
-	if (values.length === 0) return undefined;
-	const sorted = values.toSorted((a, b) => a - b);
-	const middle = Math.floor(sorted.length / 2);
-	return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+/** The middle of the times counted in `times` (time to how many decisions took it). */
+function median(times: Map<number, number>): number | undefined {
+	const sorted = [...times].toSorted(([a], [b]) => a - b);
+	const total = sorted.reduce((sum, [, count]) => sum + count, 0);
+	if (total === 0) return undefined;
+	// The time at a zero-based position among every decision, in order.
+	const at = (position: number) => {
+		let seen = 0;
+		return sorted.find(([, count]) => (seen += count) > position)![0];
+	};
+	const middle = Math.floor(total / 2);
+	return total % 2 ? at(middle) : (at(middle - 1) + at(middle)) / 2;
+}
+
+/**
+ * Stats that take in or give back one decision at a time, so they stay current at any number of
+ * decisions and `stats()` costs no more with 50,000 than with 50.
+ */
+export class StatsTally {
+	#total = 0;
+	readonly #counts: Record<Decision, number> = { hot: 0, not: 0, super: 0 };
+	readonly #kept: Bytes = { jpeg: 0, raw: 0 };
+	readonly #notBytes: Bytes = { jpeg: 0, raw: 0 };
+	/** How many decisions took each time, in ms, leaving out breaks. */
+	readonly #times = new Map<number, number>();
+	readonly #groups = Object.fromEntries(groupNames.map((name) => [name, new Map()])) as Groups;
+
+	get total(): number {
+		return this.#total;
+	}
+
+	count(decision: Decision): number {
+		return this.#counts[decision];
+	}
+
+	add(record: DecisionRecord): void {
+		this.#fold(record, 1);
+	}
+
+	remove(record: DecisionRecord): void {
+		this.#fold(record, -1);
+	}
+
+	#fold({ decision, meta, ms }: DecisionRecord, sign: 1 | -1): void {
+		const kept = isKept(decision);
+		this.#total += sign;
+		this.#counts[decision] += sign;
+		const bucket = kept ? this.#kept : this.#notBytes;
+		bucket.jpeg += sign * (meta.jpegBytes ?? 0);
+		bucket.raw += sign * (meta.rawBytes ?? 0);
+		if (ms <= maxDecisionMs) bump(this.#times, ms, sign);
+		for (const name of groupNames) {
+			const key = groupKey[name](meta);
+			if (key === undefined) continue;
+			const groups = this.#groups[name];
+			const group = groups.get(key) ?? { total: 0, kept: 0 };
+			group.total += sign;
+			if (kept) group.kept += sign;
+			if (group.total === 0) groups.delete(key);
+			else groups.set(key, group);
+		}
+	}
+
+	/** Stats over every decision taken in here and in `others`. */
+	stats(others: StatsTally[] = []): Stats {
+		const tallies = [this, ...others];
+		const sum = (pick: (tally: StatsTally) => number) =>
+			tallies.reduce((total, tally) => total + pick(tally), 0);
+		const total = sum((tally) => tally.#total);
+		const counts: Record<Decision, number> = {
+			hot: sum((tally) => tally.#counts.hot),
+			not: sum((tally) => tally.#counts.not),
+			super: sum((tally) => tally.#counts.super)
+		};
+		const times = new Map<number, number>();
+		for (const tally of tallies) for (const [ms, count] of tally.#times) bump(times, ms, count);
+		const breakdown = (name: keyof Stats['by']): Breakdown[] => {
+			const merged = new Map<string, Group>();
+			for (const tally of tallies) {
+				for (const [key, group] of tally.#groups[name]) {
+					const into = merged.get(key) ?? { total: 0, kept: 0 };
+					merged.set(key, { total: into.total + group.total, kept: into.kept + group.kept });
+				}
+			}
+			return [...merged]
+				.map(([key, group]) => Object.assign(group, { key, keepRate: group.kept / group.total }))
+				.toSorted((a, b) => b.total - a.total || a.key.localeCompare(b.key));
+		};
+		return {
+			total,
+			counts,
+			keepRate: total === 0 ? 0 : (counts.hot + counts.super) / total,
+			medianMs: median(times),
+			kept: { jpeg: sum((tally) => tally.#kept.jpeg), raw: sum((tally) => tally.#kept.raw) },
+			notBytes: {
+				jpeg: sum((tally) => tally.#notBytes.jpeg),
+				raw: sum((tally) => tally.#notBytes.raw)
+			},
+			by: Object.fromEntries(groupNames.map((name) => [name, breakdown(name)])) as Stats['by']
+		};
+	}
 }
 
 export function computeStats(records: DecisionRecord[]): Stats {
-	const counts: Record<Decision, number> = { hot: 0, not: 0, super: 0 };
-	const kept: Bytes = { jpeg: 0, raw: 0 };
-	const notBytes: Bytes = { jpeg: 0, raw: 0 };
-	for (const { decision, meta } of records) {
-		counts[decision]++;
-		const bucket = isKept(decision) ? kept : notBytes;
-		bucket.jpeg += meta.jpegBytes ?? 0;
-		bucket.raw += meta.rawBytes ?? 0;
-	}
-	const total = records.length;
-	return {
-		total,
-		counts,
-		keepRate: total === 0 ? 0 : (counts.hot + counts.super) / total,
-		medianMs: median(records.map((record) => record.ms).filter((ms) => ms <= maxDecisionMs)),
-		kept,
-		notBytes,
-		by: {
-			camera: breakdown(records, groupKey.camera),
-			lens: breakdown(records, groupKey.lens),
-			focalLength: breakdown(records, groupKey.focalLength),
-			aperture: breakdown(records, groupKey.aperture),
-			iso: breakdown(records, groupKey.iso)
-		}
-	};
+	const tally = new StatsTally();
+	for (const record of records) tally.add(record);
+	return tally.stats();
 }
 
 /**
