@@ -37,6 +37,10 @@ type Story = StoryObj<typeof meta>;
 
 export const Plan: Story = {};
 
+export const InvalidName: Story = {
+	args: { folders: { ...defaultMoveFolders, hot: 'hot/picks' } }
+};
+
 export const Moving: Story = { args: { state: { step: 'moving', done: 143, total: 399 } } };
 
 export const Result: Story = {

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { defaultMoveFolders, planMoves, validFolderName, type FileInfo } from './move-plan.ts';
+import {
+	defaultMoveFolders,
+	folderNameProblem,
+	planMoves,
+	validFolderName,
+	type FileInfo
+} from './move-plan.ts';
 import type { Decision, DecisionRecord, Item } from './types.ts';
 
 describe('planMoves', () => {
@@ -156,7 +162,7 @@ describe('planMoves', () => {
 
 		// Assert
 		expect(plan.moves.map((move) => move.id)).toEqual(['a']);
-		expect(plan.skipped).toEqual([{ name: 'x', reason: 'x is outside the folder' }]);
+		expect(plan.skipped).toEqual([{ name: 'x', reason: 'Outside the folder' }]);
 	});
 
 	it('should use the folder names from settings', () => {
@@ -201,6 +207,22 @@ describe('validFolderName', () => {
 		expect(
 			['', '../out', 'a/b', 'a\\b', '.hidden', 'C:', 'x'.repeat(101)].map(validFolderName)
 		).toEqual(Array(7).fill(false));
+	});
+});
+
+describe('folderNameProblem', () => {
+	it('should say in one line what is wrong with a name', () => {
+		// Assert
+		expect(['', 'x'.repeat(101), 'a/b', 'C:', '.hidden', 'keepers'].map(folderNameProblem)).toEqual(
+			[
+				'Give each folder a name',
+				'Keep folder names to 100 characters',
+				"Folder names can't have / \\ or :",
+				"Folder names can't have / \\ or :",
+				"Folder names can't start with a dot",
+				undefined
+			]
+		);
 	});
 });
 

@@ -4,10 +4,19 @@ import { sidecarName } from './xmp.ts';
 
 export const defaultMoveFolders: MoveFolders = { super: 'super', hot: 'hot', not: 'not' };
 
-/** A decision folder is one plain folder name inside the shoot: no paths, nothing hidden. */
-export function validFolderName(name: string): boolean {
-	return name.length > 0 && name.length <= 100 && !/[/\\:]/.test(name) && !name.startsWith('.');
+/**
+ * Why a decision folder name won't do, as a one-line hint, or undefined when it's fine. A
+ * decision folder is one plain folder name inside the shoot: no paths, nothing hidden.
+ */
+export function folderNameProblem(name: string): string | undefined {
+	if (name.length === 0) return 'Give each folder a name';
+	if (name.length > 100) return 'Keep folder names to 100 characters';
+	if (/[/\\:]/.test(name)) return "Folder names can't have / \\ or :";
+	if (name.startsWith('.')) return "Folder names can't start with a dot";
+	return undefined;
 }
+
+export const validFolderName = (name: string) => folderNameProblem(name) === undefined;
 
 export interface PlannedFile {
 	/** Paths relative to the open folder, `/`-separated. */
@@ -128,7 +137,7 @@ export function planMoves(
 		}
 		// Listed paths never climb out of the folder; a plan that does is refused, not trusted.
 		if ([...byName.values()].some((path) => !safeRelative(path))) {
-			plan.skipped.push({ name: item.name, reason: `${item.name} is outside the folder` });
+			plan.skipped.push({ name: item.name, reason: 'Outside the folder' });
 			continue;
 		}
 		const targets = files.map((file) => file.to.toLowerCase());

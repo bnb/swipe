@@ -146,7 +146,7 @@ export class AppSession {
 
 	/** Undoes the last move from the open move dialog, and returns the new result's heading. */
 	async undoMove(): Promise<string> {
-		await this.page.getByRole('button', { name: /^Undo (last )?move$/ }).click();
+		await this.page.getByRole('button', { name: 'Undo move' }).click();
 		return this.#moveResult(/^Put back/);
 	}
 

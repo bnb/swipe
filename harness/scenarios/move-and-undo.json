@@ -125,7 +125,8 @@
 			"wait": 400,
 			"label": "the plan shows",
 			"expect": {
-				"text": ["3 already in place", "Move 0 photos", "Undo last move"]
+				"text": ["3 already in place", "Move 0 photos", "Undo move"],
+				"notText": ["Undo last move"]
 			}
 		},
 		{
