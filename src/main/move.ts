@@ -21,7 +21,7 @@ import {
 	unlink,
 	utimes
 } from 'node:fs/promises';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import writeFileAtomic from 'write-file-atomic';
 import type { PlannedMove } from '../shared/move-plan.ts';
 import { confined } from './confine.ts';
@@ -300,8 +300,13 @@ async function changedFile(root: string, move: PlannedMove): Promise<string | un
 /** Puts a file at `to` without ever replacing what's there. */
 async function place(fs: MoveFs, from: string, to: string): Promise<'link' | 'copy' | 'symlink'> {
 	if ((await lstat(from)).isSymbolicLink()) {
-		// Moving a symlink moves the link, pointing at the same file from its new place.
-		await symlink(resolve(dirname(from), await readlink(from)), to);
+		// Moving a symlink moves the link, pointing at the same file from its new place. A relative
+		// one stays relative, so it still works when the whole folder moves or mounts elsewhere.
+		const target = await readlink(from);
+		await symlink(
+			isAbsolute(target) ? target : relative(dirname(to), resolve(dirname(from), target)),
+			to
+		);
 		return 'symlink';
 	}
 	// macOS refuses to link an AppleDouble file on exFAT with EPERM, not ENOTSUP, and it's small,

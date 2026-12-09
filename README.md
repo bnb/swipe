@@ -18,7 +18,7 @@ cull a shoot fast. open a folder, and every arrow key decides and moves on. the 
 
 a JPEG and a RAW with the same name (any case) in the same folder are one photo: you see the JPEG, space shows the RAW's embedded preview, and one decision covers both. RAW-only photos show their preview. supported RAWs: CR2, CR3, NEF, NRW, ARW, RAF, ORF, RW2, PEF, DNG, SRW, 3FR, IIQ, X3F. HEIC is skipped because Chromium can't draw it.
 
-subfolders count too, so a card's `DCIM/100MSDCF` layout just works, and a folder reached twice is read once. symlinked photos are followed (moving one moves only the link), but a symlinked folder that leads outside the opened one is never entered, and nothing is ever moved to or from outside it. app libraries (`.lrlibrary`, `.photoslibrary` and the like) are never opened. the folder is watched, so photos you add or delete in Finder show up or go away without reopening it ([chokidar](https://github.com/paulmillr/chokidar), picked over @parcel/watcher because it needs no native module).
+subfolders count too, so a card's `DCIM/100MSDCF` layout just works, and a folder reached twice is read once. symlinked photos are followed (moving one moves only the link, and a relative link stays relative), but a symlinked folder that leads outside the opened one is never entered, and nothing is ever moved to or from outside it. app libraries (`.lrlibrary`, `.photoslibrary` and the like) are never opened. the folder is watched, so photos you add or delete in Finder show up or go away without reopening it ([chokidar](https://github.com/paulmillr/chokidar), picked over @parcel/watcher because it needs no native module).
 
 decisions live in the app's data folder. nothing touches your photos until you ask:
 

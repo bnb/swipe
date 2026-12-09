@@ -8,6 +8,7 @@ import {
 	mkdtemp,
 	readdir,
 	readFile,
+	readlink,
 	rm,
 	stat,
 	symlink,
@@ -292,6 +293,22 @@ describe('runBatch', () => {
 		expect((await lstat(join(root, 'hot/LINK.JPG'))).isSymbolicLink()).toBe(true);
 		expect(await readFile(join(root, 'hot/LINK.JPG'), 'utf8')).toBe('pixels');
 		expect(await readFile(join(root, 'elsewhere/real.JPG'), 'utf8')).toBe('pixels');
+	});
+
+	it('should keep a relative symlink relative, still reaching its file, there and back', async () => {
+		// Arrange
+		await files({ 'DCIM/real.JPG': 'pixels' });
+		await symlink('real.JPG', join(root, 'DCIM/LINK.JPG'));
+
+		// Act
+		await move({ 'dcim/link': 'hot' });
+		const moved = await readlink(join(root, 'hot/DCIM/LINK.JPG'));
+		await undoBatch(journals, (await lastMove(journals, root))!);
+
+		// Assert
+		expect(moved).toBe('../../DCIM/real.JPG');
+		expect(await readlink(join(root, 'DCIM/LINK.JPG'))).toBe('real.JPG');
+		expect(await readFile(join(root, 'DCIM/LINK.JPG'), 'utf8')).toBe('pixels');
 	});
 
 	it('should take AppleDouble files along, replacing the empty ones the system made on the way', async () => {
