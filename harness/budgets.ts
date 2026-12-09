@@ -31,7 +31,7 @@ export const budgets = {
 	burstMaxMs: { limit: 33, enforce: false, what: '200 decisions at 10/s, key to paint max' },
 	burstLongFrames: {
 		limit: 0,
-		enforce: false,
+		enforce: true,
 		what: '200 decisions at 10/s, long animation frames'
 	},
 	fastBurstNotReady: {

@@ -23,6 +23,8 @@ interface Burst {
 	p50?: number;
 	p95?: number;
 	max?: number;
+	/** Keys that painted; a key pressed before the last one painted never does. */
+	painted: number;
 	notReady: number;
 	longFrames: number;
 	longFrameMaxMs: number;
@@ -175,7 +177,9 @@ class Probe {
 			p50: percentile(times, 0.5),
 			p95: percentile(times, 0.95),
 			max: percentile(times, 1),
-			notReady: paints.filter((paint) => !paint.preloaded).length,
+			painted: paints.length,
+			// A key that came before the last one's frame never paints, so count only what painted ready.
+			notReady: 200 - paints.filter((paint) => paint.preloaded).length,
 			longFrames: frames.length,
 			longFrameMaxMs: Math.round(Math.max(0, ...frames.map((frame) => frame.duration))),
 			mainLagMs: await this.mainLag()

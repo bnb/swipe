@@ -26,6 +26,7 @@ import type {
 	Settings,
 	SwipeApi
 } from '../../shared/types.ts';
+import { decoderPool } from './decoders.ts';
 import { ImageCache, primaryVariant, type Variant } from './images.ts';
 
 export type Status =
@@ -43,6 +44,11 @@ interface PendingPaint {
 
 /** Decisions per minute are measured over this many recent decisions. */
 const paceWindow = 20;
+
+/** One pool for the window's life, so opening a folder doesn't start new workers. */
+const decode = decoderPool(4);
+/** About seven screen-size camera JPEGs at 2880 x 1920, or twenty-odd RAW previews. */
+const maxBytes = 160 * 2 ** 20;
 
 const folderName = (path: string) => path.split(/[\\/]/).findLast(Boolean) ?? path;
 
@@ -204,7 +210,9 @@ export class Culler {
 			settings: this.settings.prefetch,
 			onChange: () => this.version++,
 			box: this.box,
-			concurrency: 4
+			concurrency: 4,
+			decode,
+			maxBytes
 		});
 		this.status = { kind: 'ready', path: folder.path };
 		this.#refocus();

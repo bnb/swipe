@@ -24,6 +24,13 @@
 	},
 	"overrides": [
 		{
+			"files": ["src/renderer/lib/decode*.ts"],
+			"rules": {
+				// A worker's postMessage has no target origin; the rule is for window.postMessage.
+				"unicorn/require-post-message-target-origin": "off"
+			}
+		},
+		{
 			"files": ["**/*.spec.ts"],
 			"rules": {
 				"unicorn/consistent-function-scoping": "off",

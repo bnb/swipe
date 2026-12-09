@@ -10,7 +10,9 @@ export default defineConfig({
 			include: [
 				'src/shared/**/*.ts',
 				'src/main/**/*.ts',
+				'src/renderer/lib/fit.ts',
 				'src/renderer/lib/format.ts',
+				'src/renderer/lib/images.ts',
 				'src/renderer/lib/paint-timing.ts'
 			],
 			exclude: ['src/main/main.ts', 'src/shared/types.ts', 'src/shared/harness.ts', '**/*.spec.ts'],
