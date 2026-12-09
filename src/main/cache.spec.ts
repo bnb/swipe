@@ -12,20 +12,23 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, vi } from 'vitest';
+import { beforeEach, describe, expect, vi } from 'vitest';
 import { PreviewCache } from './cache.ts';
 
 let dir: string;
 let opened: PreviewCache[];
 
 beforeEach(async () => {
-	dir = await mkdtemp(join(tmpdir(), 'swipe-cache-'));
-	opened = [];
-});
-
-afterEach(async () => {
-	await Promise.all(opened.map((cache) => cache.flush()));
-	await rm(dir, { recursive: true, force: true });
+	// Torn down per call: @fast-check/vitest runs this hook more than once for a property, and a shared
+	// afterEach would only remove the last folder.
+	const created = await mkdtemp(join(tmpdir(), 'swipe-cache-'));
+	const caches: PreviewCache[] = [];
+	dir = created;
+	opened = caches;
+	return async () => {
+		await Promise.all(caches.map((cache) => cache.flush()));
+		await rm(created, { recursive: true, force: true });
+	};
 });
 
 describe('PreviewCache.key', () => {
