@@ -48,6 +48,16 @@ export interface PaintTimings {
 	frames: FrameTiming[];
 }
 
+/** The few numbers the perf runner polls, cheap at any folder size, unlike `AppState`. */
+export interface PerfProbe {
+	total: number;
+	/** Files the window knows of, so a watcher test can see a new one arrive. */
+	files: number;
+	/** What the canvas on screen holds, `id:variant`, once a photo is drawn. */
+	drawn?: string;
+	paints: Paint[];
+}
+
 export type Screen = 'start' | 'loading' | 'error' | 'empty' | 'filtered-empty' | 'done' | 'viewer';
 
 /** What the app shows and holds at one moment, as the harness reads it. */

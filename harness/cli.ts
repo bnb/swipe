@@ -1,5 +1,6 @@
 // pnpm harness [name...]   run scenarios (all by default) and write a report
 // pnpm harness drive       steer the app from stdin, one command per line, one JSON result per line
+// pnpm harness perf [n]    card-sized folders in every layout, held to harness/budgets.ts
 import { mkdir, readFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { join, resolve } from 'node:path';
@@ -13,6 +14,7 @@ import {
 	scenarioDir,
 	type Scenario
 } from './scenario.ts';
+import { perf } from './perf.ts';
 import { AppSession, ensureBuilt, root, writeJson } from './session.ts';
 
 const [command = 'run', ...rest] = process.argv.slice(2);
@@ -133,4 +135,5 @@ async function drive(): Promise<void> {
 }
 
 if (command === 'drive') await drive();
+else if (command === 'perf') await perf(rest);
 else await run(command === 'run' ? rest : [command, ...rest]);

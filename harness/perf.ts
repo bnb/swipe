@@ -1,0 +1,388 @@
+// pnpm harness perf [photos] [--layout paired,jpeg,raw] [--sources <dir>]
+// Opens card-sized folders in each layout and holds the app to harness/budgets.ts: first paint
+// cold, warm and with 90% decided, decisions at 10/s and 25/s, memory, the watcher, stats,
+// export and the move plan.
+import { execFileSync } from 'node:child_process';
+import { constants } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { cp, mkdir, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { parseArgs } from 'node:util';
+import type { Decision, DecisionRecord } from '../src/shared/types.ts';
+import { listFiles } from '../src/main/folder.ts';
+import { pairFiles } from '../src/shared/pairing.ts';
+import { cloneFile } from '../test/fixtures/clone.ts';
+import type { CardLayout } from '../test/fixtures/generate.ts';
+import { checkBudgets, failures, percentile, type Measured } from './budgets.ts';
+import { cleanupRun, prepareRun } from './scenario.ts';
+import { AppSession, ensureBuilt, root, writeJson } from './session.ts';
+
+type Mode = 'cold' | 'warm' | 'decided';
+
+interface Burst {
+	p50?: number;
+	p95?: number;
+	max?: number;
+	notReady: number;
+	longFrames: number;
+	longFrameMaxMs: number;
+	mainLagMs: number;
+}
+
+const layouts: CardLayout[] = ['paired', 'jpeg', 'raw'];
+const mb = (bytes: number) => Math.round(bytes / 2 ** 20);
+
+/** Decides the last 90% of the folder, so a run starts on undecided photos with a full store. */
+async function seed(
+	folder: string,
+	userData: string
+): Promise<{ decided: number; photos: number }> {
+	const items = pairFiles(await listFiles(folder));
+	const kinds: Decision[] = ['hot', 'not', 'not', 'super'];
+	const from = items.length - Math.floor(items.length * 0.9);
+	const meta = {
+		camera: 'SONY ILCE-7M4',
+		lens: 'FE 24-70mm F2.8 GM II',
+		focalLength: 35,
+		aperture: 2.8,
+		shutter: '1/500',
+		iso: 400,
+		capturedAt: '2026-11-01T10:00:00.000Z',
+		width: 7008,
+		height: 4672
+	};
+	const decisions: Record<string, DecisionRecord> = {};
+	for (const [index, item] of items.slice(from).entries()) {
+		decisions[item.id] = {
+			decision: kinds[index % 4],
+			at: 1796000000000 + index * 900,
+			ms: 700,
+			meta
+		};
+	}
+	await mkdir(join(userData, 'folders'), { recursive: true });
+	const file = `${createHash('sha1').update(folder).digest('hex')}.json`;
+	await writeFile(
+		join(userData, 'folders', file),
+		JSON.stringify({ path: folder, itemCount: items.length, decisions, exported: {} })
+	);
+	return { decided: items.length - from, photos: items.length };
+}
+
+/** One launch of the app on `folder`, with helpers that read numbers out of it. */
+class Probe {
+	readonly session: AppSession;
+	readonly peaks = { mainRssMB: 0, rendererMB: 0, exiftoolMB: 0 };
+
+	constructor(userData: string) {
+		this.session = new AppSession({ userData });
+	}
+
+	async launch(): Promise<void> {
+		await this.session.launch();
+		await this.session.app.evaluate(() => {
+			const { monitorEventLoopDelay } = process.getBuiltinModule('node:perf_hooks');
+			const histogram = monitorEventLoopDelay({ resolution: 5 });
+			histogram.enable();
+			Object.assign(globalThis, { swipePerfLag: histogram });
+		});
+	}
+
+	/** The main event loop's longest delay since the last call, in ms. */
+	mainLag(): Promise<number> {
+		return this.session.app.evaluate(() => {
+			const { swipePerfLag } = globalThis as unknown as {
+				swipePerfLag: ReturnType<typeof import('node:perf_hooks').monitorEventLoopDelay>;
+			};
+			const max = Math.round(swipePerfLag.max / 1e6);
+			swipePerfLag.reset();
+			return max;
+		});
+	}
+
+	/** Memory now, also kept as peaks. */
+	async sample(): Promise<{ mainRssMB: number; rendererMB: number; exiftoolMB: number }> {
+		const { app } = this.session;
+		const [rss, renderer] = await app.evaluate(({ app: electron }) => [
+			process.memoryUsage().rss,
+			electron.getAppMetrics().find((metric) => metric.type === 'Tab')?.memory.workingSetSize ?? 0
+		]);
+		const pid = app.process().pid;
+		const children = execFileSync('ps', ['-A', '-o', 'ppid=,rss=,comm='], { encoding: 'utf8' })
+			.trim()
+			.split('\n')
+			.map((line) => line.trim().split(/\s+/))
+			.filter(
+				([ppid, , ...command]) => Number(ppid) === pid && /perl|exiftool/.test(command.join(' '))
+			);
+		const now = {
+			mainRssMB: mb(rss),
+			rendererMB: mb(renderer * 1024),
+			exiftoolMB: mb(children.reduce((sum, [, kb]) => sum + Number(kb), 0) * 1024)
+		};
+		for (const key of Object.keys(now) as (keyof typeof now)[]) {
+			this.peaks[key] = Math.max(this.peaks[key], now[key]);
+		}
+		return now;
+	}
+
+	/** Opens `folder`, and returns when the list arrived and when the first photo was drawn. */
+	async open(folder: string): Promise<{ listReadyMs: number; firstPaintMs: number }> {
+		const result = await this.session.page.evaluate(async (path) => {
+			const harness = window.swipeHarness!;
+			const start = performance.now();
+			let ready = 0;
+			const opened = harness.open(path).then(() => (ready = performance.now() - start));
+			await new Promise<void>((resolve, reject) => {
+				const stop = setTimeout(() => reject(new Error('nothing painted in 120 s')), 120_000);
+				const tick = () => {
+					if (!harness.perf().drawn) return requestAnimationFrame(tick);
+					clearTimeout(stop);
+					resolve();
+				};
+				tick();
+			});
+			const firstPaintMs = performance.now() - start;
+			await opened;
+			return { listReadyMs: ready, firstPaintMs };
+		}, folder);
+		return {
+			listReadyMs: Math.round(result.listReadyMs),
+			firstPaintMs: Math.round(result.firstPaintMs)
+		};
+	}
+
+	/** Two hundred decisions, one every `delayMs`. */
+	async burst(delayMs: number): Promise<Burst> {
+		const { page } = this.session;
+		await this.mainLag();
+		const start = await page.evaluate(() => performance.now());
+		for (let index = 0; index < 200; index++) {
+			await page.keyboard.press('ArrowRight');
+			await page.waitForTimeout(delayMs);
+		}
+		await page.waitForTimeout(1000);
+		const end = await page.evaluate(() => performance.now());
+		const { paints, frames } = await page.evaluate(
+			([from, to]) => ({
+				paints: window.swipeHarness!.perf().paints.filter((paint) => paint.start >= from),
+				frames: window.swipeHarness!.timings(from, to).frames
+			}),
+			[start, end]
+		);
+		const times = paints.map((paint) => paint.ms);
+		return {
+			p50: percentile(times, 0.5),
+			p95: percentile(times, 0.95),
+			max: percentile(times, 1),
+			notReady: paints.filter((paint) => !paint.preloaded).length,
+			longFrames: frames.length,
+			longFrameMaxMs: Math.round(Math.max(0, ...frames.map((frame) => frame.duration))),
+			mainLagMs: await this.mainLag()
+		};
+	}
+
+	async statsOpenMs(): Promise<number> {
+		const { page } = this.session;
+		const start = await page.evaluate(() => performance.now());
+		await page.keyboard.press('s');
+		const ms = await page.evaluate(async (from) => {
+			while (!document.getElementById('stats-title'))
+				await new Promise((resolve) => requestAnimationFrame(resolve));
+			return performance.now() - from;
+		}, start);
+		await page.keyboard.press('Escape');
+		return Math.round(ms);
+	}
+
+	/** Clones a photo into the folder and times how long the window takes to count it. */
+	async watchMs(folder: string): Promise<number> {
+		const dir = join(folder, 'DCIM', '100MSDCF');
+		const [first] = (await readdir(dir)).toSorted();
+		const added = join(dir, `ZZZ99999${first.slice(first.lastIndexOf('.'))}`);
+		const { page } = this.session;
+		const before = await page.evaluate(() => window.swipeHarness!.perf().files);
+		await this.mainLag();
+		const started = Date.now();
+		await cloneFile(join(dir, first), added);
+		await page.waitForFunction((files) => window.swipeHarness!.perf().files > files, before, {
+			timeout: 30_000,
+			polling: 10
+		});
+		const ms = Date.now() - started;
+		await rm(added);
+		return ms;
+	}
+
+	async exportMs(): Promise<number> {
+		const started = Date.now();
+		await this.session.exportRatings();
+		return Date.now() - started;
+	}
+
+	async movePlanMs(): Promise<number> {
+		const { page } = this.session;
+		const started = Date.now();
+		await page.keyboard.press('Meta+Shift+m');
+		await page.getByRole('button', { name: /^Move \d+ photos?$/ }).waitFor({ timeout: 600_000 });
+		const ms = Date.now() - started;
+		await page.keyboard.press('Escape');
+		return ms;
+	}
+
+	close(): Promise<void> {
+		return this.session.close();
+	}
+}
+
+/** One run of a layout's card in one mode, filling in the metrics that mode measures. */
+async function measure(
+	mode: Mode,
+	folder: string,
+	userData: string,
+	into: Measured,
+	raw: object[]
+) {
+	const { decided, photos } =
+		mode === 'decided' ? await seed(folder, userData) : { decided: 0, photos: 0 };
+	const probe = new Probe(userData);
+	await probe.launch();
+	try {
+		await probe.sample();
+		const opened = await probe.open(folder);
+		const openMainLagMs = await probe.mainLag();
+		let settled = await probe.sample();
+		for (let second = 0; second < 4; second++) {
+			await probe.session.page.waitForTimeout(1000);
+			settled = await probe.sample();
+		}
+		const run: Record<string, unknown> = { mode, decided, ...opened, openMainLagMs, settled };
+		raw.push(run);
+		if (mode === 'warm') {
+			into.firstPaintWarmMs = opened.firstPaintMs;
+			return;
+		}
+		const burst = await probe.burst(100);
+		run.burst = burst;
+		run.afterBurst = await probe.sample();
+		if (mode === 'cold') {
+			Object.assign(into, {
+				firstPaintColdMs: opened.firstPaintMs,
+				listReadyMs: opened.listReadyMs,
+				openMainLagMs,
+				burstP95Ms: burst.p95,
+				burstMaxMs: burst.max,
+				burstLongFrames: burst.longFrames
+			});
+			const fast = await probe.burst(40);
+			const after = await probe.sample();
+			run.fastBurst = fast;
+			into.fastBurstNotReady = fast.notReady;
+			into.fastBurstP95Ms = fast.p95;
+			into.rendererGrowthMB = after.rendererMB - settled.rendererMB;
+			into.watchMs = await probe.watchMs(folder);
+			into.watchMainLagMs = await probe.mainLag();
+			run.previewCache = await readdir(join(userData, 'previews')).then(
+				(files) => files.length,
+				() => 0
+			);
+		} else {
+			Object.assign(into, {
+				firstPaintDecidedMs: opened.firstPaintMs,
+				decidedBurstP95Ms: burst.p95,
+				decidedBurstMaxMs: burst.max,
+				decidedBurstLongFrames: burst.longFrames,
+				statsOpenMs: await probe.statsOpenMs()
+			});
+			await probe.mainLag();
+			into.exportMsPerSidecar = (await probe.exportMs()) / decided;
+			into.exportMainLagMs = await probe.mainLag();
+			into.movePlanMsPerPhoto = (await probe.movePlanMs()) / photos;
+		}
+		await probe.sample();
+	} finally {
+		await probe.close();
+		Object.assign(into, {
+			mainRssMB: Math.max(into.mainRssMB ?? 0, probe.peaks.mainRssMB),
+			rendererMB: Math.max(into.rendererMB ?? 0, probe.peaks.rendererMB),
+			exiftoolMB: Math.max(into.exiftoolMB ?? 0, probe.peaks.exiftoolMB)
+		});
+	}
+}
+
+const format = (value: number | undefined) =>
+	value === undefined
+		? ''
+		: Number.isInteger(value)
+			? String(value)
+			: value.toFixed(value < 1 ? 3 : 1);
+
+export async function perf(argv: string[]): Promise<void> {
+	const { values, positionals } = parseArgs({
+		args: argv,
+		allowPositionals: true,
+		options: { layout: { type: 'string' }, sources: { type: 'string' } }
+	});
+	const count = Number(positionals[0] ?? 2000);
+	const chosen = (values.layout?.split(',') ?? layouts) as CardLayout[];
+	ensureBuilt();
+	const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+	const reportDir = join(root, 'harness', 'reports', `perf-${stamp}`);
+	await mkdir(reportDir, { recursive: true });
+	const byLayout: Record<string, Measured> = {};
+	const raw: Record<string, object[]> = {};
+	for (const layout of chosen) {
+		const started = Date.now();
+		const { base, photos } = await prepareRun(`perf-${layout}`, {
+			card: { count, layout, sources: values.sources }
+		});
+		try {
+			const folder = await realpath(photos);
+			const measured: Measured = {};
+			raw[layout] = [];
+			await measure('cold', folder, join(base, 'cold'), measured, raw[layout]);
+			// The warm run starts from a clone of the cold run's previews; JPEG-only makes none.
+			if (layout !== 'jpeg') {
+				await mkdir(join(base, 'warm'));
+				await cp(join(base, 'cold', 'previews'), join(base, 'warm', 'previews'), {
+					recursive: true,
+					mode: constants.COPYFILE_FICLONE
+				});
+				await measure('warm', folder, join(base, 'warm'), measured, raw[layout]);
+			}
+			await rm(join(base, 'cold'), { recursive: true, force: true });
+			await measure('decided', folder, join(base, 'decided'), measured, raw[layout]);
+			byLayout[layout] = measured;
+			console.log(`${layout}: measured in ${Math.round((Date.now() - started) / 1000)} s`);
+		} finally {
+			await cleanupRun(base);
+		}
+	}
+	const rows = checkBudgets(byLayout);
+	await writeJson(join(reportDir, 'perf.json'), {
+		photos: count,
+		sources: values.sources,
+		rows,
+		raw
+	});
+	const header = ['metric', ...chosen, 'budget', ''];
+	const lines = rows.map((row) => [
+		row.metric,
+		...chosen.map(
+			(layout) => `${format(row.values[layout])}${row.over.includes(layout) ? ' !' : ''}`
+		),
+		format(row.limit),
+		row.enforce ? 'enforced' : 'report'
+	]);
+	const widths = header.map((_, column) =>
+		Math.max(...[header, ...lines].map((line) => line[column].length))
+	);
+	for (const line of [header, ...lines]) {
+		console.log(line.map((cell, column) => cell.padEnd(widths[column])).join('  '));
+	}
+	const failed = failures(rows);
+	console.log(
+		`\n${count} photos. ${failed.length === 0 ? 'Every enforced budget held' : `Over enforced budgets: ${failed.map((row) => `${row.metric} (${row.over.join(', ')})`).join('; ')}`}. "!" is over budget. Report: ${reportDir}`
+	);
+	process.exitCode = failed.length > 0 ? 1 : 0;
+}

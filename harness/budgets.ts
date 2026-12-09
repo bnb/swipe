@@ -1,0 +1,118 @@
+// What `pnpm harness perf` holds swipe to, the same for paired, JPEG-only and RAW-only cards.
+// A budget starts as a report and is enforced by the change that meets it.
+
+export interface Budget {
+	/** The highest passing value. */
+	limit: number;
+	/** Whether going over fails the run, or is only reported. */
+	enforce: boolean;
+	what: string;
+}
+
+export const budgets = {
+	firstPaintColdMs: {
+		limit: 250,
+		enforce: false,
+		what: 'open to first photo painted, empty preview cache'
+	},
+	firstPaintWarmMs: {
+		limit: 150,
+		enforce: false,
+		what: 'open to first photo painted, preview cache from the cold run'
+	},
+	firstPaintDecidedMs: {
+		limit: 250,
+		enforce: false,
+		what: 'open to first photo painted, 90% decided'
+	},
+	listReadyMs: { limit: 1000, enforce: false, what: 'whole folder listed and in the window' },
+	openMainLagMs: { limit: 16, enforce: false, what: 'main event-loop delay during open, max' },
+	burstP95Ms: { limit: 16.7, enforce: false, what: '200 decisions at 10/s, key to paint p95' },
+	burstMaxMs: { limit: 33, enforce: false, what: '200 decisions at 10/s, key to paint max' },
+	burstLongFrames: {
+		limit: 0,
+		enforce: false,
+		what: '200 decisions at 10/s, long animation frames'
+	},
+	fastBurstNotReady: {
+		limit: 4,
+		enforce: false,
+		what: '200 decisions at 25/s, photos not decoded in time'
+	},
+	fastBurstP95Ms: { limit: 16.7, enforce: false, what: '200 decisions at 25/s, key to paint p95' },
+	decidedBurstP95Ms: {
+		limit: 16.7,
+		enforce: false,
+		what: '200 decisions at 10/s with 90% decided, p95'
+	},
+	decidedBurstMaxMs: {
+		limit: 33,
+		enforce: false,
+		what: '200 decisions at 10/s with 90% decided, max'
+	},
+	decidedBurstLongFrames: {
+		limit: 0,
+		enforce: false,
+		what: '200 decisions at 10/s with 90% decided, long animation frames'
+	},
+	mainRssMB: { limit: 300, enforce: false, what: 'main process RSS, peak' },
+	rendererMB: { limit: 400, enforce: false, what: 'renderer working set, peak' },
+	rendererGrowthMB: {
+		limit: 25,
+		enforce: false,
+		what: 'renderer working set, after the bursts against settled after open'
+	},
+	exiftoolMB: { limit: 200, enforce: false, what: 'exiftool processes RSS, peak' },
+	watchMs: { limit: 500, enforce: false, what: 'a new file lands to the window counting it' },
+	watchMainLagMs: { limit: 16, enforce: false, what: 'main event-loop delay while relisting, max' },
+	statsOpenMs: { limit: 50, enforce: false, what: 'stats open with 90% decided' },
+	exportMsPerSidecar: {
+		limit: 30_000 / 45_000,
+		enforce: false,
+		what: 'export, per sidecar (30 s for 45,000)'
+	},
+	exportMainLagMs: { limit: 16, enforce: false, what: 'main event-loop delay during export, max' },
+	movePlanMsPerPhoto: {
+		limit: 2000 / 50_000,
+		enforce: false,
+		what: 'move plan, per photo (2 s for 50,000)'
+	}
+} satisfies Record<string, Budget>;
+
+export type Metric = keyof typeof budgets;
+
+export type Measured = Partial<Record<Metric, number>>;
+
+export interface BudgetRow {
+	metric: Metric;
+	/** Each layout's value; missing where a layout doesn't measure it, like a warm JPEG-only cache. */
+	values: Record<string, number | undefined>;
+	limit: number;
+	enforce: boolean;
+	/** Layouts over the limit. */
+	over: string[];
+}
+
+/** Value at quantile `q` (0 to 1) of `values`, nearest rank; undefined when there are none. */
+export function percentile(values: readonly number[], q: number): number | undefined {
+	if (values.length === 0) return undefined;
+	const sorted = values.toSorted((a, b) => a - b);
+	return sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(q * sorted.length) - 1))];
+}
+
+/** Every budget against every layout's numbers, in the order the budgets are listed. */
+export function checkBudgets(byLayout: Record<string, Measured>): BudgetRow[] {
+	return (Object.entries(budgets) as [Metric, Budget][]).map(([metric, budget]) => {
+		const values = Object.fromEntries(
+			Object.entries(byLayout).map(([layout, measured]) => [layout, measured[metric]])
+		);
+		const over = Object.entries(values)
+			.filter(([, value]) => value !== undefined && value > budget.limit)
+			.map(([layout]) => layout);
+		return { metric, values, limit: budget.limit, enforce: budget.enforce, over };
+	});
+}
+
+/** Rows that fail the run: enforced budgets some layout went over. */
+export const failures = (rows: readonly BudgetRow[]): BudgetRow[] =>
+	rows.filter((row) => row.enforce && row.over.length > 0);

@@ -41,6 +41,7 @@ pnpm check            # format, lint, types, unit tests with coverage
 pnpm make             # package a distributable into out/make
 pnpm harness          # run every harness scenario against a production build
 pnpm harness drive    # steer the app from stdin (see below)
+pnpm harness perf     # card-sized folders held to the speed budgets (see below)
 pnpm test:e2e         # the harness scenarios as Playwright tests
 pnpm storybook        # loading, empty, error and other states
 ```
@@ -115,3 +116,9 @@ printf 'fixture core-flow\nopen\nkey ArrowRight\nhold Space\nscreenshot raw\nqui
 ```
 
 the state's `displayed.drawn` is set by the draw call itself, so it shows what was actually put on the canvas. screenshots and logs land in `harness/reports/drive-<time>/`.
+
+### perf
+
+`pnpm harness perf [photos]` (2,000 by default) builds a card for each layout, paired, JPEG-only and RAW-only, laid out like `DCIM/100MSDCF` with 1,000 photos per folder. every file is a copy-on-write clone (APFS `clonefile`, a reflink elsewhere, a hard link as the fallback) of 15 generated camera-size pairs, so 50,000 photos take almost no disk. `--sources <dir>` clones a folder of your own JPEG and RAW pairs instead, and `--layout raw,jpeg` picks layouts.
+
+each layout runs cold, warm (RAW layouts, with the cold run's preview cache) and with 90% decided, and measures first paint, the main process's event-loop delay, 200 decisions at 10/s and at 25/s (key to paint, long animation frames, photos not decoded in time), memory, the watcher, stats, export and the move plan. `harness/budgets.ts` sets the limits: an enforced one fails the run, the rest are reported. numbers land in `harness/reports/perf-<time>/perf.json`.
