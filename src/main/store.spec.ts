@@ -18,13 +18,17 @@ import { Store } from './store.ts';
 
 let dir: string;
 let errors: unknown[];
+let stores: Store[];
 
 beforeEach(async () => {
 	dir = await mkdtemp(join(tmpdir(), 'swipe-store-'));
 	errors = [];
+	stores = [];
 });
 
 afterEach(async () => {
+	// A write still waiting on its timer would land after the folder is gone and make it again.
+	await Promise.all(stores.map((store) => store.flush()));
 	await rm(dir, { recursive: true, force: true });
 });
 
@@ -120,7 +124,7 @@ describe('Store.setDecision', () => {
 		// Arrange: one store can write; the other's folders folder is taken by a file.
 		const good = open();
 		await writeFile(join(dir, 'blocked'), '');
-		const blocked = new Store(join(dir, 'blocked'), (error) => errors.push(error), 5);
+		const blocked = open(join(dir, 'blocked'));
 
 		// Act
 		await good.setDecision('/p', 'dsc_1', record('hot'));
@@ -334,8 +338,10 @@ describe('Store writes', () => {
 
 // Helpers
 
-function open(): Store {
-	return new Store(dir, (error) => errors.push(error), 5);
+function open(at = dir): Store {
+	const store = new Store(at, (error) => errors.push(error), 5);
+	stores.push(store);
+	return store;
 }
 
 function record(decision: DecisionRecord['decision']): DecisionRecord {
