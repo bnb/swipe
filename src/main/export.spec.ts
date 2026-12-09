@@ -7,7 +7,7 @@ import type { Decision, DecisionRecord } from '../shared/types.ts';
 import { writeFixture } from '../../test/fixtures/generate.ts';
 import { testExifTool } from '../../test/exiftool.ts';
 import { exportRatings } from './export.ts';
-import { listItems } from './folder.ts';
+import { listItems } from './index/list.ts';
 import type { FolderData } from './store.ts';
 
 const exiftool = testExifTool();

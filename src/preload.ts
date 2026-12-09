@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { Item, MenuAction, SwipeApi } from './shared/types.ts';
+import type { FolderItems, Item, MenuAction, SwipeApi } from './shared/types.ts';
 
 function subscribe<T>(channel: string, listener: (value: T) => void): () => void {
 	const handler = (_event: Electron.IpcRendererEvent, value: T) => listener(value);
@@ -19,6 +19,9 @@ const api: SwipeApi = {
 	pickFolder: () => ipcRenderer.invoke('pick-folder'),
 	openFolder: (path) => ipcRenderer.invoke('open-folder', path),
 	prepare: (folder, id) => ipcRenderer.invoke('prepare', folder, id),
+	rawPreview: (folder, id) => ipcRenderer.invoke('raw-preview', folder, id),
+	meta: (folder, id) => ipcRenderer.invoke('meta', folder, id),
+	focus: (folder, ids) => ipcRenderer.send('focus', folder, ids),
 	decide: (folder, id, record) => ipcRenderer.invoke('decide', folder, id, record),
 	exportRatings: (folder) => ipcRenderer.invoke('export', folder),
 	previewMove: (folder, folders) => ipcRenderer.invoke('preview-move', folder, folders),
@@ -39,6 +42,7 @@ const api: SwipeApi = {
 		};
 	},
 	onFolderChanged: (listener) => subscribe<Item[]>('folder-changed', listener),
+	onFolderItems: (listener) => subscribe<FolderItems>('folder-items', listener),
 	onMoveProgress: (listener) => {
 		const handler = (_event: Electron.IpcRendererEvent, done: number, total: number) =>
 			listener(done, total);

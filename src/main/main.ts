@@ -8,12 +8,14 @@ import {
 	Menu,
 	net,
 	protocol,
+	utilityProcess,
 	type MenuItemConstructorOptions
 } from 'electron';
 import started from 'electron-squirrel-startup';
 import type { DecisionRecord, MenuAction, MoveFolders, Settings } from '../shared/types.ts';
 import { PreviewCache } from './cache.ts';
-import { createExifTool } from './exif.ts';
+import { createExifTool, ExifQueue } from './exif.ts';
+import { Indexer } from './index/indexer.ts';
 import { emit, initLog } from './log.ts';
 import { Shoot } from './shoot.ts';
 import { servedPath } from './serve.ts';
@@ -40,6 +42,8 @@ const exiftool = createExifTool(
 		? join(process.resourcesPath, ...vendored)
 		: join(app.getAppPath(), 'node_modules', ...vendored)
 );
+const exif = new ExifQueue(exiftool);
+void exif.warm();
 const cache = new PreviewCache(join(userData, 'previews'), 2 * 1024 ** 3);
 const store = new Store(userData, (error, file) => emit({ store: { file } }, error));
 
@@ -61,12 +65,19 @@ const previewUrlFor = (id: string) => `${scheme}://file/?preview=${encodeURIComp
 
 let window: BrowserWindow | undefined;
 
+const indexer = new Indexer(() =>
+	utilityProcess.fork(join(__dirname, 'worker.cjs'), [], { serviceName: 'swipe folder index' })
+);
+
 const shoot = new Shoot({
 	store,
 	exiftool,
+	exif,
 	cache,
 	urls: { urlFor, previewUrlFor },
 	journals: join(userData, 'moves'),
+	index: (root) => indexer.list(root),
+	onItems: (batch) => window?.webContents.send('folder-items', batch),
 	onChanged: (items) => window?.webContents.send('folder-changed', items),
 	onMoveProgress: (done, total) => window?.webContents.send('move-progress', done, total),
 	moveStepDelayMs: process.env.SWIPE_HARNESS ? Number(process.env.SWIPE_MOVE_STEP_DELAY_MS ?? 0) : 0
@@ -81,6 +92,13 @@ ipcMain.handle('pick-folder', async () => {
 });
 ipcMain.handle('open-folder', (_event, path: string) => shoot.open(path));
 ipcMain.handle('prepare', (_event, path: string, id: string) => shoot.current(path).prepare(id));
+ipcMain.handle('raw-preview', (_event, path: string, id: string) =>
+	shoot.current(path).rawPreview(id)
+);
+ipcMain.handle('meta', (_event, path: string, id: string) => shoot.current(path).meta(id));
+ipcMain.on('focus', (_event, path: string, ids: string[]) => {
+	if (shoot.folder?.path === path) exif.focus(ids);
+});
 ipcMain.handle(
 	'decide',
 	async (_event, path: string, id: string, record: Omit<DecisionRecord, 'meta'> | null) => {
@@ -214,6 +232,7 @@ app.on('open-file', (event, path) => {
 });
 
 function start() {
+	indexer.start();
 	protocol.handle(scheme, async (request) => {
 		const path = await servedPath(request.url, shoot.folder, cache.dir);
 		if (path === undefined) return new Response('Not found', { status: 404 });

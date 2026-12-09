@@ -1,82 +1,72 @@
-import { constants } from 'node:fs';
-import { access, readdir, realpath, stat } from 'node:fs/promises';
+import { constants, type Stats } from 'node:fs';
+import { access, open, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ExifTool, Tags } from 'exiftool-vendored';
-import { pairFiles } from '../shared/pairing.ts';
+import type { Tags } from 'exiftool-vendored';
+import { imageSize } from 'image-size';
+import { mergeItems } from '../shared/pairing.ts';
 import type { ImageSource, Item, ItemMeta, Prepared } from '../shared/types.ts';
 import { PreviewCache } from './cache.ts';
 import { isWithin } from './confine.ts';
-import { displaySize, largestPreviewTag, toMeta } from './exif.ts';
+import { displaySize, largestPreviewTag, toMeta, type ExifQueue } from './exif.ts';
 
 export interface FolderDeps {
-	exiftool: ExifTool;
+	exif: ExifQueue;
 	cache: PreviewCache;
 	/** URL the renderer loads a local file from. */
 	urlFor: (path: string) => string;
-	/** URL the renderer loads an item's RAW preview from; it resolves through `Folder.preview`. */
+	/** URL the renderer loads an item's RAW preview from; it resolves through `previewFile`. */
 	previewUrlFor: (id: string) => string;
-}
-
-/**
- * Folders that are an app's own database, never a shoot: opening Pictures must not wander into
- * a Lightroom or Photos library, let alone move anything inside one.
- */
-export const packageExtensions =
-	/\.(lrlibrary|lrdata|lrcat-data|photoslibrary|aplibrary|cosessiondb|app)$/i;
-
-/**
- * Every file under `root`, as `/`-separated paths relative to it. Subfolders (a card's
- * DCIM/100MSDCF) are included; a folder reached twice, through a link loop or two links to one
- * place, is read once. Symlinked files are followed wherever they point, since moving one moves
- * only the link. A symlinked folder is entered only if it resolves inside `root`: anything
- * listed may be moved, and files elsewhere are never the open folder's to move. Hidden files
- * and folders are skipped, except AppleDouble files. Only the root failing to read is an error.
- */
-export async function listFiles(root: string): Promise<string[]> {
-	const files: string[] = [];
-	const seen = new Set<string>();
-	const rootReal = await realpath(root);
-	const visit = async (relative: string): Promise<void> => {
-		const absolute = join(root, relative);
-		const real = await realpath(absolute);
-		if (seen.has(real)) return;
-		seen.add(real);
-		const entries = await readdir(absolute, { withFileTypes: true }).catch((error: unknown) => {
-			if (!relative) throw error;
-			return [];
-		});
-		for (const entry of entries) {
-			// AppleDouble files (`._name`) are listed so a move takes them along; pairing skips them.
-			const appleDouble = entry.name.startsWith('._');
-			if (entry.name.startsWith('.') && !appleDouble) continue;
-			const child = relative ? `${relative}/${entry.name}` : entry.name;
-			const target = entry.isSymbolicLink()
-				? await stat(join(absolute, entry.name)).catch(() => undefined)
-				: entry;
-			if (target?.isFile()) files.push(child);
-			else if (target?.isDirectory() && !appleDouble && !packageExtensions.test(entry.name)) {
-				const outside =
-					entry.isSymbolicLink() && !isWithin(rootReal, await realpath(join(absolute, entry.name)));
-				if (!outside) await visit(child);
-			}
-		}
-	};
-	await visit('');
-	return files;
-}
-
-/** Lists a folder's photos. Only names are read here; file contents wait for `prepare`. */
-export async function listItems(path: string): Promise<Item[]> {
-	return pairFiles(await listFiles(path));
 }
 
 const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** One open folder: gets items ready to show, once each, however many times they're asked for. */
+/** One of a photo's files: readable and inside the folder, or why not. */
+type Checked = { path: string; stats: Stats } | { path: string; error: string };
+
+const readable = (file: Checked | undefined) => (file && 'stats' in file ? file : undefined);
+
+/** Enough of a JPEG to find its size and orientation, which come before the picture. */
+const headBytes = 256 * 1024;
+
+async function head(path: string): Promise<Uint8Array> {
+	const file = await open(path);
+	try {
+		const { buffer, bytesRead } = await file.read(new Uint8Array(headBytes), 0, headBytes, 0);
+		return buffer.subarray(0, bytesRead);
+	} finally {
+		await file.close();
+	}
+}
+
+/**
+ * A JPEG's size as displayed. `turn` is its RAW's orientation, for an embedded preview: the
+ * renderer turns the preview by it while drawing, unless the preview is turned itself, which the
+ * decoder applies.
+ */
+function shown(bytes: Uint8Array, turn?: number): Omit<ImageSource, 'url'> {
+	const { width, height, orientation } = imageSize(bytes);
+	const turnedItself = orientation !== undefined && orientation !== 1;
+	const extra = !turnedItself && turn !== undefined && turn !== 1;
+	return {
+		...displaySize({
+			ImageWidth: width,
+			ImageHeight: height,
+			Orientation: turnedItself ? orientation : turn
+		}),
+		...(extra ? { orientation: turn } : {})
+	};
+}
+
+/**
+ * One open folder: gets each photo ready to show, once, however many times it's asked for. A
+ * JPEG shows without exiftool; a RAW preview and metadata come from it only when asked for,
+ * nearest the cursor first.
+ */
 export class Folder {
 	#byId: Map<string, Item>;
 	#served = new Set<string>();
-	readonly #prepared = new Map<string, Promise<Prepared>>();
+	/** What was worked out for each photo, by what it is, until its files change. */
+	readonly #known = new Map<string, Map<string, Promise<unknown>>>();
 	/** Each RAW preview's cache lookup, which extracts it again if the cache evicted it since. */
 	readonly #previews = new Map<string, () => Promise<string>>();
 
@@ -90,6 +80,15 @@ export class Folder {
 		this.deps = deps;
 		this.#byId = new Map(items.map((item) => [item.id, item]));
 		this.#served = this.#listed(items);
+	}
+
+	/** Takes in photos from the next part of the folder as it's listed. */
+	addItems(items: Item[]): void {
+		this.items = mergeItems(this.items, items);
+		for (const item of items) {
+			this.#byId.set(item.id, item);
+			for (const file of [item.jpeg, item.raw]) if (file) this.#served.add(join(this.path, file));
+		}
 	}
 
 	#listed(items: Item[]): Set<string> {
@@ -112,7 +111,7 @@ export class Folder {
 			return after?.jpeg === before.jpeg && after?.raw === before.raw ? [] : [id];
 		});
 		for (const id of stale) {
-			this.#prepared.delete(id);
+			this.#known.delete(id);
 			this.#previews.delete(id);
 		}
 		this.items = items;
@@ -121,17 +120,25 @@ export class Folder {
 		return stale;
 	}
 
+	/** What the window needs to show a photo's JPEG. No exiftool: only its first bytes are read. */
 	prepare(id: string): Promise<Prepared> {
-		let prepared = this.#prepared.get(id);
-		if (!prepared) {
-			prepared = this.#prepare(id);
-			this.#prepared.set(id, prepared);
-		}
-		return prepared;
+		return this.#once(id, 'prepare', () => this.#prepare(id));
 	}
 
-	async meta(id: string): Promise<ItemMeta> {
-		return (await this.prepare(id)).meta;
+	/** A photo's RAW preview, pulled out by exiftool into the cache; null when the RAW has none. */
+	rawPreview(id: string): Promise<ImageSource | null> {
+		return this.#once(id, 'preview', () => this.#rawPreview(id));
+	}
+
+	/** What the info overlay and stats show, read by exiftool after any picture it's asked for. */
+	meta(id: string): Promise<ItemMeta> {
+		return this.#once(id, 'meta', () => this.#meta(id));
+	}
+
+	/** Path of an item's cached RAW preview, or undefined when it has none. */
+	async previewFile(id: string): Promise<string | undefined> {
+		await this.rawPreview(id).catch(() => undefined);
+		return this.#previews.get(id)?.();
 	}
 
 	/**
@@ -145,94 +152,89 @@ export class Folder {
 		return real !== undefined && isWithin(...real);
 	}
 
-	/** Path of an item's cached RAW preview, or undefined when it has none. */
-	async preview(id: string): Promise<string | undefined> {
-		await this.prepare(id);
-		return this.#previews.get(id)?.();
+	#once<T>(id: string, what: string, work: () => Promise<T>): Promise<T> {
+		let known = this.#known.get(id);
+		if (!known) this.#known.set(id, (known = new Map()));
+		let result = known.get(what) as Promise<T> | undefined;
+		if (!result) {
+			result = work();
+			known.set(what, result);
+		}
+		return result;
+	}
+
+	/** A photo's files, checked up front so the window never fetches one it can't have. */
+	#files(id: string): Promise<{ jpeg?: Checked; raw?: Checked }> {
+		return this.#once(id, 'files', async () => {
+			const item = this.#byId.get(id);
+			const check = async (file: string | undefined): Promise<Checked | undefined> => {
+				if (!file) return undefined;
+				const path = join(this.path, file);
+				try {
+					await access(path, constants.R_OK);
+					if (!(await this.serves(path))) throw new Error('Links outside the folder');
+					return { path, stats: await stat(path) };
+				} catch (error) {
+					return { path, error: reason(error) };
+				}
+			};
+			const [jpeg, raw] = await Promise.all([check(item?.jpeg), check(item?.raw)]);
+			return { jpeg, raw };
+		});
+	}
+
+	/** Everything exiftool says about a RAW, shared by its preview and, without a JPEG, its metadata. */
+	#rawTags(id: string, path: string): Promise<Tags> {
+		return this.#once(id, 'raw-tags', () =>
+			this.deps.exif.run(id, 'picture', (exiftool) => exiftool.read(path))
+		);
 	}
 
 	async #prepare(id: string): Promise<Prepared> {
-		const item = this.#byId.get(id);
-		if (!item) return { id, meta: {}, error: 'Not in this folder' };
-		const jpegPath = item.jpeg && join(this.path, item.jpeg);
-		const rawPath = item.raw && join(this.path, item.raw);
-		const errors: string[] = [];
-		const [jpegStat, rawStat] = await Promise.all(
-			[jpegPath, rawPath].map((path) =>
-				path
-					? // Checking up front keeps the renderer from fetching a file it can't have.
-						access(path, constants.R_OK)
-							.then(() => this.serves(path))
-							.then((served) => {
-								if (!served) throw new Error('Links outside the folder');
-								return stat(path);
-							})
-							.catch((error: unknown) => {
-								errors.push(reason(error));
-							})
-					: undefined
-			)
-		);
-		const read = async (path: string): Promise<Tags> => {
-			try {
-				const tags = await this.deps.exiftool.read(path);
-				// exiftool reports files it can't open in the result instead of failing.
-				errors.push(...(tags.errors ?? []));
-				return tags;
-			} catch (error) {
-				errors.push(reason(error));
-				return {};
-			}
-		};
-		const [jpegTags, rawTags] = await Promise.all([
-			jpegPath && jpegStat ? read(jpegPath) : undefined,
-			rawPath && rawStat ? read(rawPath) : undefined
-		]);
-		const meta: ItemMeta = {
-			...toMeta(jpegTags ?? rawTags ?? {}),
-			jpegBytes: jpegStat?.size,
-			rawBytes: rawStat?.size
-		};
-		const prepared: Prepared = { id, meta };
-		if (jpegPath && jpegStat) {
-			prepared.jpeg = { url: this.deps.urlFor(jpegPath), ...displaySize(jpegTags ?? {}) };
-		}
-		if (rawPath && rawStat && rawTags) {
-			prepared.raw = await this.#rawPreview(
-				id,
-				rawPath,
-				rawStat.size,
-				rawStat.mtimeMs,
-				rawTags
-			).catch((error: unknown) => {
-				errors.push(reason(error));
-				return null;
-			});
-		}
-		if (errors.length > 0) prepared.error = errors.join('; ');
-		return prepared;
+		if (!this.#byId.has(id)) return { id, error: 'Not in this folder' };
+		const { jpeg } = await this.#files(id);
+		if (!jpeg) return { id };
+		if ('error' in jpeg) return { id, error: jpeg.error };
+		// A JPEG whose size can't be read is still offered, so its decode fails visibly.
+		const size = await head(jpeg.path)
+			.then((bytes) => shown(bytes))
+			.catch(() => ({}));
+		return { id, jpeg: { url: this.deps.urlFor(jpeg.path), ...size } };
 	}
 
-	async #rawPreview(
-		id: string,
-		path: string,
-		bytes: number,
-		mtimeMs: number,
-		tags: Tags
-	): Promise<ImageSource | null> {
+	async #rawPreview(id: string): Promise<ImageSource | null> {
+		const { raw } = await this.#files(id);
+		if (!raw) return null;
+		if ('error' in raw) throw new Error(raw.error);
+		const tags = await this.#rawTags(id, raw.path);
 		const tag = largestPreviewTag(tags);
-		if (!tag) return null;
-		const { exiftool, cache, previewUrlFor } = this.deps;
+		if (!tag) {
+			// exiftool reports files it can't open in the result instead of failing.
+			if (tags.errors?.length) throw new Error(tags.errors.join('; '));
+			return null;
+		}
+		const { exif, cache, previewUrlFor } = this.deps;
 		const extract = () =>
-			cache.ensure(PreviewCache.key(path, bytes, mtimeMs), async (temp) => {
-				await exiftool.extractBinaryTag(tag, path, temp);
-				// Embedded previews usually lack the RAW's orientation; copy it so portraits stand up.
-				if (tags.Orientation !== undefined && tags.Orientation !== 1) {
-					await exiftool.write(temp, { 'Orientation#': tags.Orientation }, ['-overwrite_original']);
-				}
-			});
-		const cached = await extract();
+			cache.ensure(PreviewCache.key(raw.path, raw.stats.size, raw.stats.mtimeMs), (temp) =>
+				exif.run(id, 'picture', (exiftool) => exiftool.extractBinaryTag(tag, raw.path, temp))
+			);
+		const file = await extract();
 		this.#previews.set(id, extract);
-		return { url: previewUrlFor(id), ...displaySize(await exiftool.read(cached)) };
+		return { url: previewUrlFor(id), ...shown(await head(file), tags.Orientation) };
+	}
+
+	async #meta(id: string): Promise<ItemMeta> {
+		const { jpeg, raw } = await this.#files(id);
+		const [fromJpeg, fromRaw] = [readable(jpeg), readable(raw)];
+		const tags = await (
+			fromJpeg
+				? this.deps.exif.run(id, 'meta', (exiftool) =>
+						exiftool.read(fromJpeg.path, { readArgs: ['-fast2'] })
+					)
+				: fromRaw
+					? this.#rawTags(id, fromRaw.path)
+					: Promise.resolve<Tags>({})
+		).catch((): Tags => ({}));
+		return { ...toMeta(tags), jpegBytes: fromJpeg?.stats.size, rawBytes: fromRaw?.stats.size };
 	}
 }

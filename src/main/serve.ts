@@ -18,6 +18,6 @@ export async function servedPath(
 		return (await folder.serves(path)) ? path : undefined;
 	}
 	// Looked up per request, so a preview the cache evicted is extracted again.
-	const path = await folder.preview(preview).catch(() => undefined);
+	const path = await folder.previewFile(preview).catch(() => undefined);
 	return path !== undefined && isWithin(cacheDir, path) ? path : undefined;
 }

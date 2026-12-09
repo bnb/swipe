@@ -9,7 +9,7 @@ import { cp, mkdir, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { Decision, DecisionRecord } from '../src/shared/types.ts';
-import { listFiles } from '../src/main/folder.ts';
+import { listFiles } from '../src/main/index/list.ts';
 import { pairFiles } from '../src/shared/pairing.ts';
 import { cloneFile } from '../test/fixtures/clone.ts';
 import type { CardLayout } from '../test/fixtures/generate.ts';

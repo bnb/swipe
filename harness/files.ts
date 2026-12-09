@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { chmod, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
-import { listFiles } from '../src/main/folder.ts';
+import { listFiles } from '../src/main/index/list.ts';
 
 const run = promisify(execFile);
 

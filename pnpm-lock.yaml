@@ -197,6 +197,9 @@ importers:
       exiftool-vendored:
         specifier: ^39.5.0
         version: 39.5.0
+      image-size:
+        specifier: ^2.3.0
+        version: 2.3.0
       write-file-atomic:
         specifier: ^8.0.0
         version: 8.0.0
@@ -2132,6 +2135,11 @@ packages:
 
   he@1.2.0:
     resolution: {integrity: sha512-F/1DnUGPopORZi0ni+CvrCgHQ5FyEAHRLSApuYWMmrbSwoN2Mn/7k+Gl38gJnR7yyDZk6WLXwiGod1JOWNDKGw==}
+    hasBin: true
+
+  image-size@2.3.0:
+    resolution: {integrity: sha512-OirTT5/ya5cES3zMK1MHMIZMI+ibRSbLLoggn6dKJxdGI257GjXjmTz2+a5DzCSXrItGJuJb9H4pWYVMtUQ5JQ==}
+    engines: {node: '>=22'}
     hasBin: true
 
   indent-string@5.0.0:
@@ -4419,6 +4427,8 @@ snapshots:
   graceful-fs@4.2.12: {}
 
   he@1.2.0: {}
+
+  image-size@2.3.0: {}
 
   indent-string@5.0.0: {}
 

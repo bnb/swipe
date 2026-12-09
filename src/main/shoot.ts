@@ -9,6 +9,7 @@ import { own } from '../shared/session.ts';
 import type {
 	DecisionRecord,
 	ExportResult,
+	FolderItems,
 	FolderSnapshot,
 	Item,
 	MoveFolders,
@@ -18,8 +19,10 @@ import type {
 	OpenResult
 } from '../shared/types.ts';
 import type { PreviewCache } from './cache.ts';
+import type { ExifQueue } from './exif.ts';
 import { exportRatings } from './export.ts';
-import { Folder, listFiles, listItems, packageExtensions, type FolderDeps } from './folder.ts';
+import { Folder, type FolderDeps } from './folder.ts';
+import { listFiles, listItems, packageExtensions } from './index/list.ts';
 import { emit } from './log.ts';
 import { Journal, lastMove, recover, runBatch, undoBatch, type MoveOutcome } from './move.ts';
 import type { Store } from './store.ts';
@@ -27,10 +30,14 @@ import type { Store } from './store.ts';
 export interface ShootDeps {
 	store: Store;
 	exiftool: ExifTool;
+	exif: ExifQueue;
 	cache: PreviewCache;
 	urls: Pick<FolderDeps, 'urlFor' | 'previewUrlFor'>;
 	/** Where move journals live. */
 	journals: string;
+	/** Lists a folder one part at a time; see `indexFolder`. */
+	index: (root: string) => AsyncGenerator<Item[]>;
+	onItems: (batch: FolderItems) => void;
 	onChanged: (items: Item[]) => void;
 	onMoveProgress: (done: number, total: number) => void;
 	/** Harness only: a pause after each journal step, so a test can kill the app midway. */
@@ -54,6 +61,10 @@ export class Shoot {
 	#moving = false;
 	#plan: { root: string; plan: MovePlan } | undefined;
 	#work: Promise<unknown> = Promise.resolve();
+	/** Settles once the open folder is listed whole. */
+	#listing: Promise<void> = Promise.resolve();
+	/** Settles once metadata for every decision so far is saved with it. */
+	#describing: Promise<unknown> = Promise.resolve();
 	#notices: Notice[] = [];
 
 	constructor(deps: ShootDeps) {
@@ -80,32 +91,30 @@ export class Shoot {
 		return this.#notices.splice(0);
 	}
 
+	/**
+	 * Opens a folder with the photos of its first part, so the first photo can show while the
+	 * rest is listed. The rest arrives through `onItems`.
+	 */
 	async open(path: string): Promise<OpenResult> {
 		const begin = performance.now();
 		const absolute = resolve(path);
 		try {
 			if (!(await stat(absolute)).isDirectory())
 				return { ok: false, path: absolute, reason: 'Not a folder' };
-			const items = await listItems(absolute);
+			const parts = this.deps.index(absolute);
+			const first = await parts.next();
 			await this.#close();
-			this.folder = new Folder(absolute, items, { ...this.deps, ...this.deps.urls });
+			const folder = new Folder(absolute, first.done ? [] : first.value, {
+				...this.deps,
+				...this.deps.urls
+			});
+			this.folder = folder;
 			await this.#replayMoves(absolute);
-			await this.deps.store.updateFolder(absolute, (saved) => {
-				saved.itemCount = items.length;
-			});
-			await this.deps.store.saveSettings({ lastFolder: absolute });
-			this.#watch(absolute);
-			const snapshot = await this.#snapshot(this.folder);
-			emit({
-				folder: {
-					action: 'open',
-					items: items.length,
-					pairs: items.filter((item) => item.jpeg && item.raw).length,
-					decided: Object.keys(snapshot.decisions).length,
-					setAside: snapshot.setAside,
-					ms: Math.round(performance.now() - begin)
-				}
-			});
+			const snapshot = await this.#snapshot(folder, first.done === true);
+			const firstMs = performance.now() - begin;
+			const listed = first.done ? Promise.resolve() : this.#listRest(folder, parts);
+			// Saving and watching wait for the whole listing, so they never hold up the first photo.
+			this.#listing = listed.then(() => this.#listed(folder, snapshot, begin, firstMs));
 			return { ok: true, folder: snapshot };
 		} catch (error) {
 			emit({ folder: { action: 'open', ms: Math.round(performance.now() - begin) } }, error);
@@ -113,12 +122,55 @@ export class Shoot {
 		}
 	}
 
+	/** Saves and watches a folder once it's listed whole. */
+	async #listed(
+		folder: Folder,
+		snapshot: FolderSnapshot,
+		begin: number,
+		firstMs: number
+	): Promise<void> {
+		if (this.folder !== folder) return;
+		const { path, items } = folder;
+		this.#watch(path);
+		await this.deps.store.updateFolder(path, (saved) => {
+			saved.itemCount = items.length;
+		});
+		await this.deps.store.saveSettings({ lastFolder: path });
+		emit({
+			folder: {
+				action: 'open',
+				items: items.length,
+				pairs: items.filter((item) => item.jpeg && item.raw).length,
+				decided: Object.keys(snapshot.decisions).length,
+				setAside: snapshot.setAside,
+				firstMs: Math.round(firstMs),
+				ms: Math.round(performance.now() - begin)
+			}
+		});
+	}
+
+	/** Takes in the rest of a folder's photos and passes them on, until another folder opens. */
+	async #listRest(folder: Folder, parts: AsyncGenerator<Item[]>): Promise<void> {
+		try {
+			for (let part = await parts.next(); !part.done; part = await parts.next()) {
+				if (this.folder !== folder) return void (await parts.return(undefined));
+				folder.addItems(part.value);
+				this.deps.onItems({ path: folder.path, items: part.value, complete: false });
+			}
+		} catch (error) {
+			// A subfolder can't fail the listing; only the root going away can, and the watcher's
+			// relist would say the same. What was listed stays.
+			emit({ folder: { action: 'list', root: folder.path } }, error);
+		}
+		this.deps.onItems({ path: folder.path, items: [], complete: true });
+	}
+
 	current(path: string): Folder {
 		if (this.folder?.path !== path) throw new Error(`${path} is not the open folder`);
 		return this.folder;
 	}
 
-	async #snapshot(folder: Folder): Promise<FolderSnapshot> {
+	async #snapshot(folder: Folder, complete = true): Promise<FolderSnapshot> {
 		const data = await this.deps.store.folder(folder.path);
 		return {
 			path: folder.path,
@@ -127,18 +179,25 @@ export class Shoot {
 			decisions: { ...data.decisions },
 			exported: Object.keys(data.exported).length,
 			canUndoMove: (await lastMove(this.deps.journals, folder.path)) !== undefined,
-			setAside: data.setAside !== undefined
+			setAside: data.setAside !== undefined,
+			complete
 		};
 	}
 
 	/**
 	 * Records a decision, and resolves once it's on disk, so the window can take back one that
-	 * never gets there.
+	 * never gets there. Its photo's metadata is added once exiftool has read it, so saving never
+	 * waits on exiftool.
 	 */
 	decide(path: string, id: string, record: Omit<DecisionRecord, 'meta'> | null): Promise<void> {
 		const folder = this.current(path);
-		const full = record && folder.meta(id).then((meta) => ({ ...record, meta }));
-		return this.deps.store.setDecision(path, id, full).then(() => this.deps.store.saved(path));
+		const { store } = this.deps;
+		const saved = store.setDecision(path, id, record && { ...record, meta: {} });
+		if (record) {
+			const described = folder.meta(id).then((meta) => store.addMeta(path, id, record.at, meta));
+			this.#describing = Promise.allSettled([this.#describing, described]);
+		}
+		return saved.then(() => store.saved(path));
 	}
 
 	/** Runs one export or move at a time, so quitting can wait for whichever is under way. */
@@ -148,9 +207,12 @@ export class Shoot {
 		return run;
 	}
 
-	/** Resolves once no export or move is running. */
+	/**
+	 * Resolves once the open folder is listed and watched, decisions have their metadata, and no
+	 * export or move is running.
+	 */
 	idle(): Promise<unknown> {
-		return this.#work;
+		return Promise.all([this.#listing, this.#describing, this.#work]);
 	}
 
 	exportRatings(path: string): Promise<ExportResult> {
@@ -159,8 +221,10 @@ export class Shoot {
 
 	async #export(path: string): Promise<ExportResult> {
 		const begin = performance.now();
+		// Every photo is listed and every decision lands first, so the last key press before export
+		// counts.
+		await this.#listing;
 		const folder = this.current(path);
-		// Decisions still waiting on metadata land first, so the last key press before export counts.
 		await this.deps.store.flush();
 		const data = await this.deps.store.folder(path);
 		const result = await exportRatings(this.deps.exiftool, path, folder.items, data);
@@ -176,6 +240,7 @@ export class Shoot {
 		const folder = this.current(path);
 		const invalid = Object.values(folders).find((name) => !validFolderName(name));
 		if (invalid !== undefined) throw new Error(`"${invalid}" can't be a folder name`);
+		await this.#listing;
 		await this.deps.store.flush();
 		await this.deps.store.saveSettings({ moveFolders: folders });
 		const data = await this.deps.store.folder(path);

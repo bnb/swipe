@@ -2,6 +2,7 @@ import { prefetchPlan } from '../../shared/prefetch.ts';
 import type {
 	ImageSource,
 	Item,
+	ItemMeta,
 	PrefetchSettings,
 	Prepared,
 	SwipeApi
@@ -29,12 +30,16 @@ function decodedBytes(source: ImageSource | null | undefined, box: Size): number
 	return resizeWidth * resizeHeight * 4;
 }
 
+const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
 export interface ImageCacheOptions {
-	api: Pick<SwipeApi, 'prepare'>;
+	api: Pick<SwipeApi, 'prepare' | 'rawPreview' | 'meta' | 'focus'>;
 	folder: string;
 	settings: PrefetchSettings;
 	/** Called whenever a slot changes, so the view can redraw. */
 	onChange: () => void;
+	/** Called when a photo's metadata arrives. */
+	onMeta: () => void;
 	/** Device pixels to scale pictures down to. */
 	box: () => Size;
 	/** Pictures fetched and decoded at once. */
@@ -48,15 +53,29 @@ export interface ImageCacheOptions {
 	maxBytes: number;
 }
 
+/** What was asked of main for one photo, kept until its files change. */
+interface Asked {
+	item: Item;
+	prepared?: Promise<Prepared>;
+	preview?: Promise<ImageSource | null>;
+	meta?: ItemMeta;
+	/** Each picture's source once known, for the byte budget. */
+	sources: Partial<Record<Variant, ImageSource | null>>;
+}
+
 /**
  * Decoded pictures around the cursor. Each one is fetched, decoded and scaled to the screen in a
  * worker before it's needed, so showing it is a single draw call. Pictures that leave the window
- * are released.
+ * are released. Metadata is asked for across the window too, after the pictures.
  */
 export class ImageCache {
 	#slots = new Map<string, Slot>();
-	#prepared = new Map<string, Promise<Prepared>>();
-	#resolved = new Map<string, Prepared>();
+	#asked = new Map<string, Asked>();
+	/**
+	 * The last size seen of each variant. A card's photos are mostly one size, so it stands in
+	 * for pictures not asked for yet when the window's bytes are counted.
+	 */
+	#typical: Partial<Record<Variant, ImageSource | null>> = {};
 	#wanted: { item: Item; variant: Variant }[] = [];
 	#inflight = 0;
 	#disposed = false;
@@ -71,9 +90,9 @@ export class ImageCache {
 		return this.#slots.get(keyOf(id, variant));
 	}
 
-	/** Metadata for an item that's been prepared, without waiting. */
-	prepared(id: string): Prepared | undefined {
-		return this.#resolved.get(id);
+	/** A photo's metadata, once it has been read. */
+	meta(id: string): ItemMeta | undefined {
+		return this.#asked.get(id)?.meta;
 	}
 
 	/** Re-plans around `cursor` in `list`. `rawHere` forces the RAW at the cursor (Space held). */
@@ -84,19 +103,30 @@ export class ImageCache {
 		const here = list[cursor];
 		// The forced RAW goes first: it's what's on screen while Space is down.
 		if (rawHere && here?.raw) want(here, 'raw');
-		for (const { index, raw } of prefetchPlan(cursor, list.length, this.options.settings)) {
+		const plan = prefetchPlan(cursor, list.length, this.options.settings);
+		const { api, folder } = this.options;
+		api.focus(
+			folder,
+			plan.map(({ index }) => list[index].id)
+		);
+		for (const { index, raw } of plan) {
 			const item = list[index];
-			void this.#prepare(item.id);
+			this.#ask(item);
 			want(item, primaryVariant(item));
 			if (raw && item.raw) want(item, 'raw');
 		}
 		const box = this.options.box();
 		let bytes = 0;
 		this.#wanted = [...wanted.values()].filter(({ item, variant }, index) => {
-			const prepared = this.#resolved.get(item.id);
-			bytes += decodedBytes(prepared && prepared[variant], box);
+			const source = this.#asked.get(item.id)?.sources[variant] ?? this.#typical[variant];
+			bytes += decodedBytes(source, box);
 			return index === 0 || bytes <= this.options.maxBytes;
 		});
+		// Every wanted picture is asked of main now, so exiftool works on RAW previews ahead of
+		// the decodes; a failure shows when the picture loads.
+		for (const { item, variant } of this.#wanted) {
+			void this.#source(item, variant).catch(() => undefined);
+		}
 		const kept = new Set(this.#wanted.map(({ item, variant }) => keyOf(item.id, variant)));
 		for (const [key, slot] of this.#slots) {
 			if (kept.has(key)) continue;
@@ -117,15 +147,10 @@ export class ImageCache {
 	 */
 	forget(items: Item[]): void {
 		const current = new Map(items.map((item) => [item.id, item]));
-		for (const [id, prepared] of this.#resolved) {
-			const item = current.get(id);
-			const same =
-				item &&
-				Boolean(item.jpeg) === Boolean(prepared.jpeg) &&
-				Boolean(item.raw) === (prepared.raw !== undefined);
-			if (same) continue;
-			this.#resolved.delete(id);
-			this.#prepared.delete(id);
+		for (const [id, { item }] of this.#asked) {
+			const now = current.get(id);
+			if (now?.jpeg === item.jpeg && now?.raw === item.raw) continue;
+			this.#asked.delete(id);
 			for (const variant of ['jpeg', 'raw'] as const) {
 				const slot = this.#slots.get(keyOf(id, variant));
 				if (slot?.state === 'ready') slot.bitmap.close();
@@ -140,19 +165,39 @@ export class ImageCache {
 		this.#slots.clear();
 	}
 
-	#prepare(id: string): Promise<Prepared> {
-		let prepared = this.#prepared.get(id);
-		if (!prepared) {
-			prepared = this.options.api
-				.prepare(this.options.folder, id)
-				.catch((error: unknown): Prepared => ({ id, meta: {}, error: String(error) }))
-				.then((result) => {
-					this.#resolved.set(id, result);
-					return result;
-				});
-			this.#prepared.set(id, prepared);
+	/** Starts preparing a photo and reading its metadata, once each. */
+	#ask(item: Item): Asked {
+		let asked = this.#asked.get(item.id);
+		if (asked) return asked;
+		asked = { item, sources: {} };
+		this.#asked.set(item.id, asked);
+		void this.#readMeta(asked);
+		return asked;
+	}
+
+	async #readMeta(asked: Asked): Promise<void> {
+		const { api, folder } = this.options;
+		asked.meta = await api.meta(folder, asked.item.id).catch(() => undefined);
+		if (asked.meta && !this.#disposed) this.options.onMeta();
+	}
+
+	/** The picture to decode for a variant, from main; null when the RAW has no preview. */
+	async #source(item: Item, variant: Variant): Promise<ImageSource | null> {
+		const asked = this.#ask(item);
+		const { api, folder } = this.options;
+		let source: ImageSource | null;
+		if (variant === 'raw') {
+			asked.preview ??= api.rawPreview(folder, item.id);
+			source = await asked.preview;
+		} else {
+			asked.prepared ??= api.prepare(folder, item.id);
+			const prepared = await asked.prepared;
+			if (!prepared.jpeg) throw new Error(prepared.error ?? 'Unreadable');
+			source = prepared.jpeg;
 		}
-		return prepared;
+		asked.sources[variant] = source;
+		if (source) this.#typical[variant] = source;
+		return source;
 	}
 
 	#pump(): void {
@@ -163,13 +208,13 @@ export class ImageCache {
 			if (this.#slots.has(key)) continue;
 			this.#slots.set(key, { state: 'loading' });
 			this.#inflight++;
-			void this.#fill(key, item.id, variant);
+			void this.#fill(key, item, variant);
 		}
 	}
 
 	/** Loads one picture into its slot, then starts the next one the window wants. */
-	async #fill(key: string, id: string, variant: Variant): Promise<void> {
-		const slot = await this.#load(id, variant);
+	async #fill(key: string, item: Item, variant: Variant): Promise<void> {
+		const slot = await this.#load(item, variant);
 		this.#inflight--;
 		const keep =
 			!this.#disposed && this.#wanted.some((want) => keyOf(want.item.id, want.variant) === key);
@@ -181,21 +226,20 @@ export class ImageCache {
 		this.#pump();
 	}
 
-	async #load(id: string, variant: Variant): Promise<Slot> {
+	async #load(item: Item, variant: Variant): Promise<Slot> {
 		try {
-			const prepared = await this.#prepare(id);
-			const source = variant === 'jpeg' ? prepared.jpeg : prepared.raw;
+			const source = await this.#source(item, variant);
 			if (source === null) return { state: 'missing' };
-			if (!source) return { state: 'error', reason: prepared.error ?? 'Unreadable' };
-			const { url, width, height } = source;
+			const { url, width, height, orientation } = source;
 			const bitmap = await this.options.decode({
 				url,
 				size: { width, height },
+				orientation,
 				box: this.options.box()
 			});
 			return { state: 'ready', bitmap };
 		} catch (error) {
-			return { state: 'error', reason: error instanceof Error ? error.message : String(error) };
+			return { state: 'error', reason: reasonOf(error) };
 		}
 	}
 }

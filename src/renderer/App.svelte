@@ -37,7 +37,7 @@
 			culler.showStats = false;
 			return;
 		}
-		statsFolders = culler.folderPath ? culler.allRecords() : await api.allRecords();
+		statsFolders = culler.folderPath ? await culler.allRecords() : await api.allRecords();
 		culler.showStats = true;
 	}
 
@@ -111,11 +111,13 @@
 		const offMenu = api.onMenu(run);
 		const offOpen = api.onOpenPath((path) => void culler.open(path));
 		const offChanged = api.onFolderChanged((items) => culler.folderChanged(items));
+		const offItems = api.onFolderItems((batch) => culler.folderItems(batch));
 		void showNotices();
 		return () => {
 			offMenu();
 			offOpen();
 			offChanged();
+			offItems();
 			culler.cache?.dispose();
 		};
 	});

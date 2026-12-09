@@ -5,7 +5,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { testExifTool } from '../../test/exiftool.ts';
 import { writeFixture } from '../../test/fixtures/generate.ts';
 import { PreviewCache } from './cache.ts';
-import { Folder, listItems } from './folder.ts';
+import { ExifQueue } from './exif.ts';
+import { Folder } from './folder.ts';
+import { listItems } from './index/list.ts';
 import { servedPath } from './serve.ts';
 
 const exiftool = testExifTool();
@@ -35,7 +37,7 @@ beforeAll(async () => {
 		]
 	});
 	folder = new Folder(photos, await listItems(photos), {
-		exiftool,
+		exif: new ExifQueue(exiftool),
 		cache: new PreviewCache(cacheDir, 10_000_000),
 		urlFor: (path) => path,
 		previewUrlFor: (id) => id
@@ -109,7 +111,7 @@ describe('servedPath', () => {
 		// Arrange: a folder whose preview lookup went wrong.
 		const astray = {
 			serves: () => false,
-			preview: () => Promise.resolve('/etc/hosts')
+			previewFile: () => Promise.resolve('/etc/hosts')
 		} as unknown as Folder;
 
 		// Act
@@ -123,7 +125,7 @@ describe('servedPath', () => {
 		// Arrange
 		const failing = {
 			serves: () => false,
-			preview: () => Promise.reject(new Error('disk full'))
+			previewFile: () => Promise.reject(new Error('disk full'))
 		} as unknown as Folder;
 
 		// Act
@@ -149,7 +151,6 @@ describe('Folder.prepare', () => {
 
 		// Assert
 		expect(prepared.jpeg).toBeUndefined();
-		expect(prepared.meta).toEqual({});
 		expect(prepared.error).toBe('Links outside the folder');
 	});
 });
