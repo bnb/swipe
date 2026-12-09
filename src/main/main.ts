@@ -17,6 +17,7 @@ import { createExifTool } from './exif.ts';
 import { emit, initLog } from './log.ts';
 import { Shoot } from './shoot.ts';
 import { servedPath } from './serve.ts';
+import { startup } from './startup.ts';
 import { Store } from './store.ts';
 
 // Tests and the harness run with their own data directory so they never touch real culls.
@@ -24,7 +25,7 @@ if (process.env.SWIPE_USER_DATA) app.setPath('userData', process.env.SWIPE_USER_
 
 // Squirrel runs the app with install/uninstall flags on Windows; nothing to show then. The
 // single-instance lock is per data directory, so it comes after the harness picks one.
-if (started || !app.requestSingleInstanceLock()) app.quit();
+const primary = !started && app.requestSingleInstanceLock();
 
 const userData = app.getPath('userData');
 initLog(join(userData, 'logs'), app.isPackaged);
@@ -221,12 +222,13 @@ function start() {
 	});
 }
 
-// Moves a crash cut off are settled before the window can show the folder they touched.
-void shoot
-	.recover()
-	.catch((error: unknown) => emit({ move: { action: 'recover' } }, error))
-	.then(() => app.whenReady())
-	.then(start);
+void startup({
+	primary,
+	recover: () => shoot.recover(),
+	ready: () => app.whenReady(),
+	start,
+	quit: () => app.quit()
+});
 
 // Closing the window keeps the app running on macOS, as Mac apps do; elsewhere it quits.
 app.on('window-all-closed', () => {
