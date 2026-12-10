@@ -16,7 +16,7 @@ import {
 import type { FileHandle } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, vi } from 'vitest';
+import { beforeEach, describe, expect, vi } from 'vitest';
 import { defaultMoveFolders } from '../shared/move-plan.ts';
 import { defaultPrefetch } from '../shared/prefetch.ts';
 import type { Decision, DecisionRecord, Decisions } from '../shared/types.ts';
@@ -29,16 +29,19 @@ let stores: Store[];
 let runs = 0;
 
 beforeEach(async () => {
-	dir = await mkdtemp(join(tmpdir(), 'swipe-store-'));
+	// Torn down per call: @fast-check/vitest runs this hook more than once for a property, and a shared
+	// afterEach would only remove the last folder.
+	const created = await mkdtemp(join(tmpdir(), 'swipe-store-'));
+	const opened: Store[] = [];
+	dir = created;
 	errors = [];
-	stores = [];
-});
-
-afterEach(async () => {
-	vi.restoreAllMocks();
-	// A write still waiting on its timer would land after the folder is gone and make it again.
-	await Promise.all(stores.map((store) => store.flush()));
-	await rm(dir, { recursive: true, force: true });
+	stores = opened;
+	return async () => {
+		vi.restoreAllMocks();
+		// A write still waiting on its timer would land after the folder is gone and make it again.
+		await Promise.all(opened.map((store) => store.flush()));
+		await rm(created, { recursive: true, force: true });
+	};
 });
 
 describe('Store.settings', () => {
