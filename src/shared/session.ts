@@ -30,8 +30,8 @@ export class Session {
 	#listed = new Set<string>();
 	#stats: StatsTally | undefined;
 
-	constructor(decisions: Decisions = {}) {
-		const entries = Object.entries(decisions);
+	constructor(decisions: Decisions | [string, DecisionRecord][] = {}) {
+		const entries = Array.isArray(decisions) ? decisions : Object.entries(decisions);
 		const counts = { hot: 0, not: 0, super: 0, listed: 0 };
 		for (const [, { decision }] of entries) counts[decision]++;
 		this.decisions = new SvelteMap(entries);
@@ -109,6 +109,20 @@ export class Session {
 		// In place, so a save that fails can still find the record it would take back.
 		record.meta = meta;
 		this.#stats?.add(record);
+	}
+
+	/**
+	 * Gives records opened without their metadata (`fromColumns`) the metadata that followed,
+	 * including records an undo would put back.
+	 */
+	addMetas(metas: [string, ItemMeta][]): void {
+		for (const [id, meta] of metas) this.addMeta(id, meta);
+		if (this.undo.length === 0) return;
+		const byId = new Map(metas);
+		for (const { id, previous } of this.undo) {
+			const meta = byId.get(id);
+			if (meta && previous && Object.keys(previous.meta).length === 0) previous.meta = meta;
+		}
 	}
 
 	#set(id: string, record: DecisionRecord | undefined): void {

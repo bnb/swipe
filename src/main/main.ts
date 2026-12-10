@@ -12,7 +12,14 @@ import {
 	type MenuItemConstructorOptions
 } from 'electron';
 import started from 'electron-squirrel-startup';
-import type { DecisionRecord, MenuAction, MoveFolders, Settings } from '../shared/types.ts';
+import { toView } from '../shared/decision-columns.ts';
+import type {
+	DecisionRecord,
+	FolderSnapshot,
+	MenuAction,
+	MoveFolders,
+	Settings
+} from '../shared/types.ts';
 import { PreviewCache } from './cache.ts';
 import { createExifTool, ExifQueue } from './exif.ts';
 import { Indexer } from './index/indexer.ts';
@@ -91,7 +98,17 @@ ipcMain.handle('pick-folder', async () => {
 		: await dialog.showOpenDialog(options);
 	return result.canceled ? undefined : result.filePaths[0];
 });
-ipcMain.handle('open-folder', (_event, path: string) => shoot.open(path));
+// Folders go to the window as `FolderView`s, with their decisions' metadata left for later.
+const viewed = <R extends { folder: FolderSnapshot }>(result: R) => ({
+	...result,
+	folder: toView(result.folder)
+});
+ipcMain.handle('open-folder', async (_event, path: string) => {
+	const result = await shoot.open(path, true);
+	return result.ok ? viewed(result) : result;
+});
+ipcMain.on('shown', (_event, path: string) => shoot.shown(path));
+ipcMain.handle('decision-meta', (_event, path: string) => shoot.decisionMeta(path));
 ipcMain.handle('prepare', (_event, path: string, id: string) => shoot.current(path).prepare(id));
 ipcMain.handle('raw-preview', (_event, path: string, id: string) =>
 	shoot.current(path).rawPreview(id)
@@ -115,8 +132,8 @@ ipcMain.handle('export', (_event, path: string) => shoot.exportRatings(path));
 ipcMain.handle('preview-move', (_event, path: string, folders: MoveFolders) =>
 	shoot.previewMove(path, folders)
 );
-ipcMain.handle('move', (_event, path: string) => shoot.move(path));
-ipcMain.handle('undo-move', (_event, path: string) => shoot.undoMove(path));
+ipcMain.handle('move', async (_event, path: string) => viewed(await shoot.move(path)));
+ipcMain.handle('undo-move', async (_event, path: string) => viewed(await shoot.undoMove(path)));
 ipcMain.handle('notices', () => shoot.notices());
 ipcMain.handle('all-records', async (_event, except?: string) =>
 	(await store.allFolders(except)).map(({ path, itemCount, decisions }) => ({

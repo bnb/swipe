@@ -1,5 +1,11 @@
 <script lang="ts">
-	import type { Decision, MoveFolders, MovePreview, MoveResult } from '../../shared/types.ts';
+	import type {
+		Decision,
+		FolderView,
+		MoveFolders,
+		MovePreview,
+		MoveResult
+	} from '../../shared/types.ts';
 	import { folderNameProblem, validFolderName } from '../../shared/move-plan.ts';
 	import * as Dialog from '$lib/components/ui/dialog/index.ts';
 	import { Button } from '$lib/components/ui/button/index.ts';
@@ -10,7 +16,7 @@
 	type State =
 		| { step: 'plan'; preview: MovePreview }
 		| { step: 'moving'; done: number; total: number }
-		| { step: 'result'; result: MoveResult; undo: boolean };
+		| { step: 'result'; result: MoveResult<FolderView>; undo: boolean };
 
 	let {
 		state,

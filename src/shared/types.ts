@@ -81,8 +81,26 @@ export interface FolderItems {
 	complete: boolean;
 }
 
-export type OpenResult =
-	| { ok: true; folder: FolderSnapshot }
+/**
+ * A folder's decisions without their metadata, as parallel arrays in no particular order. A few
+ * arrays cross IPC and the context bridge as a few copies, where 45,000 records would be 45,000.
+ */
+export interface DecisionColumns {
+	ids: string[];
+	/** Each decision's index in `decisionKinds`. */
+	decisions: Uint8Array;
+	at: Float64Array;
+	ms: Float64Array;
+}
+
+/**
+ * A folder as the window gets it: decisions without metadata, so the first photo shows sooner.
+ * The metadata follows through `decisionMeta`.
+ */
+export type FolderView = Omit<FolderSnapshot, 'decisions'> & { decisions: DecisionColumns };
+
+export type OpenResult<Folder = FolderSnapshot> =
+	| { ok: true; folder: Folder }
 	| { ok: false; path: string; reason: string };
 
 export interface PrefetchSettings {
@@ -117,11 +135,11 @@ export interface MovePreview {
 	undecided: number;
 }
 
-export interface MoveResult {
+export interface MoveResult<Folder = FolderSnapshot> {
 	moved: number;
 	/** Photos left where they were, each with why. */
 	skipped: { name: string; reason: string }[];
-	folder: FolderSnapshot;
+	folder: Folder;
 }
 
 /** Something to tell the user once, like a move a crash cut off being finished. */
@@ -156,7 +174,11 @@ export type Filter = 'all' | 'undecided' | Decision;
 /** The bridge the preload script exposes as `window.swipe`. */
 export interface SwipeApi {
 	pickFolder(): Promise<string | undefined>;
-	openFolder(path: string): Promise<OpenResult>;
+	openFolder(path: string): Promise<OpenResult<FolderView>>;
+	/** Says the folder's first photo is on screen, or that it has none, so the rest can be listed. */
+	shown(folder: string): void;
+	/** Metadata of the open folder's decisions, as JSON `[id, meta]` pairs. */
+	decisionMeta(folder: string): Promise<string>;
 	prepare(folder: string, id: string): Promise<Prepared>;
 	/** An item's RAW preview; null when the RAW has none. */
 	rawPreview(folder: string, id: string): Promise<ImageSource | null>;
@@ -166,8 +188,8 @@ export interface SwipeApi {
 	decide(folder: string, id: string, record: Omit<DecisionRecord, 'meta'> | null): Promise<void>;
 	exportRatings(folder: string): Promise<ExportResult>;
 	previewMove(folder: string, folders: MoveFolders): Promise<MovePreview>;
-	move(folder: string): Promise<MoveResult>;
-	undoMove(folder: string): Promise<MoveResult>;
+	move(folder: string): Promise<MoveResult<FolderView>>;
+	undoMove(folder: string): Promise<MoveResult<FolderView>>;
 	notices(): Promise<Notice[]>;
 	/** Every folder's records but `except`'s. Reads every decision ever made, so only stats asks. */
 	allRecords(except?: string): Promise<FolderRecords[]>;
