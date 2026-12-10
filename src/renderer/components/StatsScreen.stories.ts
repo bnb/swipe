@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/svelte-vite';
-import type { Decision, DecisionRecord, FolderRecords, ItemMeta } from '../../shared/types.ts';
+import { computeStats } from '../../shared/stats.ts';
+import type { Decision, DecisionRecord, ItemMeta } from '../../shared/types.ts';
 import { achievements } from '$lib/achievements.ts';
 import StatsScreen from './StatsScreen.svelte';
 
@@ -10,25 +11,23 @@ const cameras: ItemMeta[] = [
 ];
 const cycle: Decision[] = ['hot', 'not', 'not', 'super', 'hot', 'not'];
 
-function folder(path: string, count: number): FolderRecords {
-	const decisions: Record<string, DecisionRecord> = {};
-	for (let index = 0; index < count; index++) {
-		decisions[`dsc_${index}`] = {
-			decision: cycle[index % cycle.length],
-			at: Date.UTC(2026, 10, 1) + index * 2000,
-			ms: 900 + (index % 7) * 250,
-			meta: { ...cameras[index % cameras.length], jpegBytes: 9_400_000, rawBytes: 24_800_000 }
-		};
-	}
-	return { path, itemCount: count + 20, decisions };
+function decisions(count: number): DecisionRecord[] {
+	return Array.from({ length: count }, (_, index) => ({
+		decision: cycle[index % cycle.length],
+		at: Date.UTC(2026, 10, 1) + index * 2000,
+		ms: 900 + (index % 7) * 250,
+		meta: { ...cameras[index % cameras.length], jpegBytes: 9_400_000, rawBytes: 24_800_000 }
+	}));
 }
+
+const iceland = decisions(240);
 
 const meta = {
 	title: 'Screens/StatsScreen',
 	component: StatsScreen,
 	args: {
-		folders: [folder('/Volumes/Card/Iceland', 240), folder('/Users/me/Pictures/Wedding', 600)],
-		current: '/Volumes/Card/Iceland',
+		folder: computeStats(iceland),
+		all: computeStats([...iceland, ...decisions(600)]),
 		achievements,
 		unlocked: { 'first-cull': '2026-11-01', hundred: '2026-11-01', 'first-super': '2026-11-01' },
 		onclose: () => undefined
@@ -40,4 +39,4 @@ type Story = StoryObj<typeof meta>;
 
 export const ThisFolder: Story = {};
 
-export const Empty: Story = { args: { folders: [], current: undefined, unlocked: {} } };
+export const Empty: Story = { args: { folder: undefined, all: computeStats([]), unlocked: {} } };

@@ -1,7 +1,6 @@
 <script lang="ts">
 	import type { Culler } from '$lib/culler.svelte.ts';
 	import { filterLabel } from '$lib/format.ts';
-	import { own } from '../../shared/session.ts';
 
 	let { culler }: { culler: Culler } = $props();
 
@@ -11,7 +10,7 @@
 	let active = $state(false);
 	let flourish = $state(0);
 
-	const decided = $derived(culler.list.filter((item) => own(culler.decisions, item.id)).length);
+	const decided = $derived(culler.session.count('listed'));
 	const progress = $derived(culler.list.length === 0 ? 0 : decided / culler.list.length);
 	const position = $derived(Math.min(culler.cursor + 1, culler.list.length));
 	// "+" while the folder is still being listed.

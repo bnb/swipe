@@ -48,17 +48,17 @@ export const budgets = {
 	fastBurstP95Ms: { limit: 16.7, enforce: false, what: '200 decisions at 25/s, key to paint p95' },
 	decidedBurstP95Ms: {
 		limit: 16.7,
-		enforce: false,
+		enforce: true,
 		what: '200 decisions at 10/s with 90% decided, p95'
 	},
 	decidedBurstMaxMs: {
 		limit: 33,
-		enforce: false,
+		enforce: true,
 		what: '200 decisions at 10/s with 90% decided, max'
 	},
 	decidedBurstLongFrames: {
 		limit: 0,
-		enforce: false,
+		enforce: true,
 		what: '200 decisions at 10/s with 90% decided, long animation frames'
 	},
 	mainRssMB: { limit: 300, enforce: false, what: 'main process RSS, peak' },
@@ -71,7 +71,12 @@ export const budgets = {
 	exiftoolMB: { limit: 200, enforce: false, what: 'exiftool processes RSS, peak' },
 	watchMs: { limit: 500, enforce: false, what: 'a new file lands to the window counting it' },
 	watchMainLagMs: { limit: 16, enforce: false, what: 'main event-loop delay while relisting, max' },
-	statsOpenMs: { limit: 50, enforce: false, what: 'stats open with 90% decided' },
+	statsOpenMs: { limit: 50, enforce: true, what: 'stats open with 90% decided' },
+	achievementsP95Ms: {
+		limit: 1,
+		enforce: true,
+		what: 'achievements check after each of 200 decisions with 90% decided, p95'
+	},
 	exportMsPerSidecar: {
 		limit: 30_000 / 45_000,
 		enforce: false,

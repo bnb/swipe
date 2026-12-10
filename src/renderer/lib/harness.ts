@@ -1,5 +1,4 @@
 import type { AppState, PaintTimings, PerfProbe, Screen } from '../../shared/harness.ts';
-import { own } from '../../shared/session.ts';
 import type { Culler } from './culler.svelte.ts';
 import { TimingBuffer, type LongAnimationFrame } from './paint-timing.ts';
 
@@ -90,7 +89,8 @@ export function exposeHarness(culler: Culler): void {
 			total: culler.list.length,
 			files: fileCount(culler),
 			drawn: drawn(),
-			paints: culler.paints
+			paints: culler.paints,
+			achievementMs: culler.achievementMs
 		}),
 		state: () => {
 			const canvas = document.querySelector<HTMLElement>('[data-viewer]');
@@ -110,7 +110,7 @@ export function exposeHarness(culler: Culler): void {
 					id: item.id,
 					jpeg: item.jpeg,
 					raw: item.raw,
-					decision: own(culler.decisions, item.id)?.decision
+					decision: culler.session.peek(item.id)?.decision
 				},
 				displayed: canvas
 					? {
@@ -125,7 +125,7 @@ export function exposeHarness(culler: Culler): void {
 				raw: culler.showRaw,
 				hint: culler.settings?.hintSeen === false,
 				decisions: Object.fromEntries(
-					Object.entries(culler.decisions).map(([id, record]) => [id, record.decision])
+					Array.from(culler.decisions.keys(), (id) => [id, culler.session.peek(id)!.decision])
 				),
 				undoDepth: culler.session.undo.length,
 				streak: culler.streak,

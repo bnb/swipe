@@ -196,6 +196,11 @@ class Probe {
 		};
 	}
 
+	/** How long each recent achievements check took, in ms. */
+	achievementMs(): Promise<number[]> {
+		return this.session.page.evaluate(() => window.swipeHarness!.perf().achievementMs);
+	}
+
 	async statsOpenMs(): Promise<number> {
 		const { page } = this.session;
 		const start = await page.evaluate(() => performance.now());
@@ -230,7 +235,7 @@ class Probe {
 
 	async exportMs(): Promise<number> {
 		const started = Date.now();
-		await this.session.exportRatings();
+		await this.session.exportRatings(600_000);
 		return Date.now() - started;
 	}
 
@@ -303,6 +308,7 @@ async function measure(
 				decidedBurstP95Ms: burst.p95,
 				decidedBurstMaxMs: burst.max,
 				decidedBurstLongFrames: burst.longFrames,
+				achievementsP95Ms: percentile(await probe.achievementMs(), 0.95),
 				statsOpenMs: await probe.statsOpenMs()
 			});
 			await probe.mainLag();

@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import writeFileAtomic from 'write-file-atomic';
 import { defaultPrefetch } from '../shared/prefetch.ts';
 import { defaultMoveFolders } from '../shared/move-plan.ts';
-import { own, setOwn } from '../shared/session.ts';
+import { own, setOwn } from '../shared/own.ts';
 import type { DecisionRecord, Decisions, ItemMeta, Settings } from '../shared/types.ts';
 
 export interface FolderData {

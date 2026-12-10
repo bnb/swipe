@@ -39,7 +39,8 @@ export interface ImageCacheOptions {
 	/** Called whenever a slot changes, so the view can redraw. */
 	onChange: () => void;
 	/** Called when a photo's metadata arrives. */
-	onMeta: () => void;
+	/** Called with a photo's id once its metadata is read. */
+	onMeta: (id: string) => void;
 	/** Device pixels to scale pictures down to. */
 	box: () => Size;
 	/** Pictures fetched and decoded at once. */
@@ -178,7 +179,7 @@ export class ImageCache {
 	async #readMeta(asked: Asked): Promise<void> {
 		const { api, folder } = this.options;
 		asked.meta = await api.meta(folder, asked.item.id).catch(() => undefined);
-		if (asked.meta && !this.#disposed) this.options.onMeta();
+		if (asked.meta && !this.#disposed) this.options.onMeta(asked.item.id);
 	}
 
 	/** The picture to decode for a variant, from main; null when the RAW has no preview. */

@@ -1,11 +1,11 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import type { Filter, FolderRecords, MenuAction } from '../shared/types.ts';
+	import type { Stats } from '../shared/stats.ts';
+	import type { Filter, MenuAction } from '../shared/types.ts';
 	import { Toaster } from '$lib/components/ui/sonner/index.ts';
 	import { achievements } from '$lib/achievements.ts';
 	import type { Culler } from '$lib/culler.svelte.ts';
 	import { filterLabel } from '$lib/format.ts';
-	import { own } from '../shared/session.ts';
 	import { exposeHarness } from '$lib/harness.ts';
 	import { toast } from 'svelte-sonner';
 	import ExportDialog from './components/ExportDialog.svelte';
@@ -22,22 +22,20 @@
 	const filters: Filter[] = ['all', 'undecided', 'super', 'hot', 'not'];
 	const modLabel = navigator.userAgent.includes('Mac') ? '⌘' : 'Ctrl+';
 
-	let statsFolders = $state.raw<FolderRecords[]>([]);
+	let stats = $state.raw<{ folder?: Stats; all: Stats }>();
 	let dragging = $state(false);
 
 	const status = $derived(culler.status);
 	const item = $derived(culler.current);
-	const decidedCount = $derived(Object.keys(culler.decisions).length);
-	const kept = $derived(
-		Object.values(culler.decisions).filter((record) => record.decision !== 'not').length
-	);
+	const decidedCount = $derived(culler.decisions.size);
+	const kept = $derived(culler.session.count('hot') + culler.session.count('super'));
 
 	async function toggleStats() {
 		if (culler.showStats) {
 			culler.showStats = false;
 			return;
 		}
-		statsFolders = culler.folderPath ? await culler.allRecords() : await api.allRecords();
+		stats = await culler.stats();
 		culler.showStats = true;
 	}
 
@@ -190,7 +188,7 @@
 			<InfoOverlay
 				{item}
 				meta={culler.currentMeta}
-				decision={own(culler.decisions, item.id)?.decision}
+				decision={culler.decisions.get(item.id)?.decision}
 			/>
 		{/if}
 	{/if}
@@ -199,10 +197,10 @@
 		<Hud {culler} />
 	{/if}
 
-	{#if culler.showStats}
+	{#if culler.showStats && stats}
 		<StatsScreen
-			folders={statsFolders}
-			current={culler.folderPath}
+			folder={stats.folder}
+			all={stats.all}
 			{achievements}
 			unlocked={culler.settings.achievements ?? {}}
 			onclose={() => (culler.showStats = false)}
