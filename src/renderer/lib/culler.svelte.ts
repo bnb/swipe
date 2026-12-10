@@ -3,13 +3,14 @@ import { newlyUnlocked, type Achievement, type Metrics } from '../../shared/achi
 import { fromColumns } from '../../shared/decision-columns.ts';
 import type { Paint } from '../../shared/harness.ts';
 import { filterItems, resumeCursor, Session } from '../../shared/session.ts';
-import { mergeItems } from '../../shared/pairing.ts';
+import { applyChanges, mergeItems } from '../../shared/pairing.ts';
 import { computeStats, pace, StatsTally, type Stats } from '../../shared/stats.ts';
 import type {
 	Decision,
 	DecisionRecord,
 	ExportResult,
 	Filter,
+	FolderChanges,
 	FolderItems,
 	FolderView,
 	Item,
@@ -93,8 +94,8 @@ export class Culler {
 	cache: ImageCache | undefined;
 	/** Whether every photo of the folder is in `items`; the rest arrive while it's listed. */
 	complete = $state(true);
-	/** Parts of a folder that arrived before the folder itself was shown. */
-	#early: FolderItems[] = [];
+	/** Parts of a folder, and changes to it, that arrived before the folder itself was shown. */
+	#early: (FolderItems | FolderChanges)[] = [];
 	#othersLoading: Promise<void> | undefined;
 	/** Whether the loaded folder's first photo is on screen, or it has none to show. */
 	#firstShown = false;
@@ -292,31 +293,32 @@ export class Culler {
 		this.#firstShown = false;
 		if (!this.current) this.#shown();
 		this.#refocus();
-		for (const batch of this.#early.splice(0)) this.folderItems(batch);
+		for (const batch of this.#early.splice(0))
+			if ('items' in batch) this.folderItems(batch);
+			else this.folderChanged(batch);
 	}
 
 	/**
-	 * Takes in files added to or removed from the folder outside the app. The photo on screen
-	 * stays on screen; a filtered list keeps its order, drops what's gone and gains new matches.
+	 * Takes in photos added to, removed from or changed in the folder outside the app. The photo on
+	 * screen stays on screen; a filtered list drops what's gone and gains new matches.
 	 */
-	folderChanged(items: Item[]): void {
-		if (!this.folderPath) return;
+	folderChanged(changes: FolderChanges): void {
+		if (this.status.kind === 'loading') {
+			this.#early.push(changes);
+			return;
+		}
+		if (changes.path !== this.folderPath) return;
 		const here = this.current?.id;
-		const byId = new Map(items.map((item) => [item.id, item]));
-		const known = new Set(this.items.map((item) => item.id));
-		const added = items.filter((item) => !known.has(item.id));
-		this.items = items;
+		const listed =
+			this.filter === 'all' ? changes.added : filterItems(changes.added, this.session, this.filter);
+		this.items = applyChanges(this.items, changes);
 		this.list =
-			this.filter === 'all'
-				? items
-				: [
-						...this.list.flatMap((item) => byId.get(item.id) ?? []),
-						...filterItems(added, this.session, this.filter)
-					];
-		this.session.setList(this.list);
+			this.filter === 'all' ? this.items : applyChanges(this.list, { ...changes, added: listed });
+		this.session.removeFromList(changes.removed);
+		this.session.addToList(listed);
 		const index = here === undefined ? -1 : this.list.findIndex((item) => item.id === here);
 		this.cursor = index === -1 ? Math.min(this.cursor, this.list.length) : index;
-		this.cache?.forget(items);
+		this.cache?.forget(changes);
 		this.#refocus();
 	}
 

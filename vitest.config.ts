@@ -26,7 +26,7 @@ export default defineConfig({
 			],
 			// Just under the lowest of three runs (99.88, 98.29, 99.76, 100). The watcher tests reach a few
 			// branches only when file events arrive in a given order, so watch for a run that dips.
-			thresholds: { statements: 99.8, branches: 98.1, functions: 99.7, lines: 99.9 }
+			thresholds: { statements: 99.85, branches: 98.2, functions: 99.75, lines: 99.9 }
 		}
 	}
 });

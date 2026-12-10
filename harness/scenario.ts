@@ -1,11 +1,13 @@
 // Scenarios are JSON files in harness/scenarios: a fixture folder to generate and steps to take.
 // Adding a scenario means adding a file; this module runs one and writes its report.
-import { appendFile, mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { ExifTool } from 'exiftool-vendored';
+import { listFiles } from '../src/main/index/list.ts';
 import type { AppState } from '../src/shared/harness.ts';
 import { own } from '../src/shared/own.ts';
+import { itemId } from '../src/shared/pairing.ts';
 import type { Decision } from '../src/shared/types.ts';
 import { writeFixture, type FixtureFile, type FixtureSpec } from '../test/fixtures/generate.ts';
 import {
@@ -78,7 +80,12 @@ type Action =
 	/** Add files to the open folder from outside the app, then wait for it to notice. */
 	| { addFiles: FixtureFile[] }
 	/** Delete files from the open folder from outside the app, then wait for it to notice. */
-	| { removeFiles: string[] };
+	| { removeFiles: string[] }
+	/**
+	 * Rename files or folders from outside the app, `[from, to]` relative to the open folder, then
+	 * wait for it to notice. `../` reaches out of the folder, to drag things in and out.
+	 */
+	| { moveFiles: [string, string][] };
 
 export type Step = Action & { label?: string; expect?: Expectation };
 
@@ -145,6 +152,7 @@ function describeStep(step: Step): string {
 	if ('readOnlyData' in step) return step.readOnlyData ? 'read-only data' : 'writable data';
 	if ('addFiles' in step) return 'add files';
 	if ('removeFiles' in step) return 'remove files';
+	if ('moveFiles' in step) return 'move files';
 	if ('undoMove' in step) return 'undo move';
 	if ('corruptDecisions' in step) return 'corrupt decisions';
 	return 'move';
@@ -239,6 +247,24 @@ export async function cleanupRun(base: string): Promise<void> {
 }
 
 /** Waits until the app has seen every file added or removed behind its back. */
+/**
+ * Renames each `[from, to]`, relative to `photos`, and returns how many photo files the folder
+ * gained (or lost, below zero).
+ */
+async function moveFiles(photos: string, moves: [string, string][]): Promise<number> {
+	const inside = (path: string) => !relative(photos, join(photos, path)).startsWith('..');
+	let gained = 0;
+	for (const [from, to] of moves) {
+		const source = join(photos, from);
+		const files = (await stat(source)).isDirectory() ? await listFiles(source) : [basename(from)];
+		const count = files.filter((file) => itemId(file) !== undefined).length;
+		gained += (inside(to) ? count : 0) - (inside(from) ? count : 0);
+		await mkdir(dirname(join(photos, to)), { recursive: true });
+		await rename(source, join(photos, to));
+	}
+	return gained;
+}
+
 async function waitForFiles(session: AppSession, files: number): Promise<void> {
 	const started = Date.now();
 	while ((await session.state()).files !== files && Date.now() - started < 10_000) {
@@ -297,10 +323,13 @@ export async function runScenario(
 				const before = (await session.state()).files;
 				await writeFixture(photos, { files: step.addFiles });
 				await waitForFiles(session, before + step.addFiles.length);
-			} else {
+			} else if ('removeFiles' in step) {
 				const before = (await session.state()).files;
 				for (const file of step.removeFiles) await rm(join(photos, file));
 				await waitForFiles(session, before - step.removeFiles.length);
+			} else {
+				const before = (await session.state()).files;
+				await waitForFiles(session, before + (await moveFiles(photos, step.moveFiles)));
 			}
 			await session.settle();
 			const ms = Math.round(performance.now() - started);

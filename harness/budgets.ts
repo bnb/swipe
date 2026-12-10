@@ -79,8 +79,22 @@ export const budgets = {
 		what: 'renderer working set, after the bursts against settled after open'
 	},
 	exiftoolMB: { limit: 200, enforce: false, what: 'exiftool processes RSS, peak' },
-	watchMs: { limit: 500, enforce: false, what: 'a new file lands to the window counting it' },
-	watchMainLagMs: { limit: 16, enforce: false, what: 'main event-loop delay while relisting, max' },
+	watchSetupMs: {
+		limit: 20,
+		enforce: true,
+		what: 'main thread CPU from asking for the watcher to it running'
+	},
+	watchIdleCpuPct: {
+		limit: 0.1,
+		enforce: true,
+		what: 'CPU of the index process holding the watcher, 5 s idle after open, %'
+	},
+	watchMs: { limit: 500, enforce: true, what: 'a new file lands to the window counting it' },
+	watchMainLagMs: {
+		limit: 16,
+		enforce: true,
+		what: 'main event-loop delay while a new file comes in, max'
+	},
 	statsOpenMs: { limit: 50, enforce: true, what: 'stats open with 90% decided' },
 	achievementsP95Ms: {
 		limit: 1,

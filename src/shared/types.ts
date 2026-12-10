@@ -81,6 +81,20 @@ export interface FolderItems {
 	complete: boolean;
 }
 
+/** Photos that came, went or changed files, to take in with `applyChanges`. */
+export interface ItemChanges {
+	/** In list order. */
+	added: Item[];
+	/** Ids. */
+	removed: string[];
+	changed: Item[];
+}
+
+/** What changed in the open folder from outside the app. */
+export interface FolderChanges extends ItemChanges {
+	path: string;
+}
+
 /**
  * A folder's decisions without their metadata, as parallel arrays in no particular order. A few
  * arrays cross IPC and the context bridge as a few copies, where 45,000 records would be 45,000.
@@ -200,7 +214,7 @@ export interface SwipeApi {
 	pathForFile(file: File): string;
 	onMenu(listener: (action: MenuAction) => void): () => void;
 	onOpenPath(listener: (path: string) => void): () => void;
-	onFolderChanged(listener: (items: Item[]) => void): () => void;
+	onFolderChanged(listener: (changes: FolderChanges) => void): () => void;
 	onFolderItems(listener: (batch: FolderItems) => void): () => void;
 	onMoveProgress(listener: (done: number, total: number) => void): () => void;
 	harness: boolean;

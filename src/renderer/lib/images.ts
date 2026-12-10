@@ -2,6 +2,7 @@ import { prefetchPlan } from '../../shared/prefetch.ts';
 import type {
 	ImageSource,
 	Item,
+	ItemChanges,
 	ItemMeta,
 	PrefetchSettings,
 	Prepared,
@@ -143,14 +144,15 @@ export class ImageCache {
 	}
 
 	/**
-	 * Drops what was loaded for photos whose files changed or went away, given the folder's
-	 * current listing, so they load again from their new files.
+	 * Drops what was loaded for photos that went away or whose JPEG or RAW changed, so they load
+	 * again from their new files.
 	 */
-	forget(items: Item[]): void {
-		const current = new Map(items.map((item) => [item.id, item]));
-		for (const [id, { item }] of this.#asked) {
-			const now = current.get(id);
-			if (now?.jpeg === item.jpeg && now?.raw === item.raw) continue;
+	forget({ removed, changed }: Pick<ItemChanges, 'removed' | 'changed'>): void {
+		const after = new Map(changed.map((item) => [item.id, item]));
+		for (const id of [...removed, ...after.keys()]) {
+			const item = this.#asked.get(id)?.item;
+			const now = after.get(id);
+			if (!item || (now?.jpeg === item.jpeg && now?.raw === item.raw)) continue;
 			this.#asked.delete(id);
 			for (const variant of ['jpeg', 'raw'] as const) {
 				const slot = this.#slots.get(keyOf(id, variant));
