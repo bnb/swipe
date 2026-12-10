@@ -215,7 +215,7 @@ export class Folder {
 		}
 		const { exif, cache, previewUrlFor } = this.deps;
 		const extract = () =>
-			cache.ensure(PreviewCache.key(raw.path, raw.stats.size, raw.stats.mtimeMs), (temp) =>
+			cache.ensure(PreviewCache.key(raw.stats), (temp) =>
 				exif.run(id, 'picture', (exiftool) => exiftool.extractBinaryTag(tag, raw.path, temp))
 			);
 		const file = await extract();

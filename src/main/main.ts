@@ -45,6 +45,7 @@ const exiftool = createExifTool(
 const exif = new ExifQueue(exiftool);
 void exif.warm();
 const cache = new PreviewCache(join(userData, 'previews'), 2 * 1024 ** 3);
+void cache.load();
 const store = new Store(userData, (error, file) => emit({ store: { file } }, error));
 
 const scheme = 'swipe';
@@ -273,7 +274,7 @@ app.on('before-quit', (event) => {
 	// ends last.
 	void shoot
 		.close()
-		.then(() => store.flush())
+		.then(() => Promise.all([store.flush(), cache.flush()]))
 		.then(() => exiftool.end())
 		.catch(() => undefined)
 		.then(() => app.quit());
