@@ -35,6 +35,9 @@ interface PendingPaint {
 	drew?: boolean;
 }
 
+/** Other folders before their counts arrive. */
+const noOthers = { decided: 0, supers: 0, finished: 0 };
+
 /** Decisions per minute are measured over this many recent decisions. */
 const paceWindow = 20;
 
@@ -92,9 +95,10 @@ export class Culler {
 	/** Parts of a folder that arrived before the folder itself was shown. */
 	#early: FolderItems[] = [];
 	#othersLoading: Promise<void> | undefined;
-	/** Every other folder's decisions, folded once per open instead of on every key. */
-	#otherStats = new StatsTally();
-	#otherFinished = 0;
+	/** Every other folder's counts, read once per open instead of on every key. */
+	#others = noOthers;
+	/** Every other folder's decisions, read once per open when stats first show. */
+	#otherStats: Promise<StatsTally> | undefined;
 	#shownAt = 0;
 	#pendingPaint: PendingPaint | undefined;
 	/** The paint being timed, from key down until its frame is out. */
@@ -175,8 +179,8 @@ export class Culler {
 		if (folder.setAside) {
 			toast("This folder's saved decisions couldn't be read, so they were set aside.");
 		}
-		this.#otherStats = new StatsTally();
-		this.#otherFinished = 0;
+		this.#others = noOthers;
+		this.#otherStats = undefined;
 		this.streak = 0;
 		this.sessionCulls = 0;
 		this.sessionUndos = 0;
@@ -187,8 +191,8 @@ export class Culler {
 	}
 
 	/**
-	 * Reads every other folder's decisions, once per open. They only feed stats and achievements,
-	 * so this waits for the first photo to paint, or for stats to open.
+	 * Reads every other folder's counts, once per open. They only feed achievements, so this
+	 * waits for the first photo to paint.
 	 */
 	#loadOthers(): Promise<void> {
 		this.#othersLoading ??= this.#readOthers(this.folderPath);
@@ -196,14 +200,17 @@ export class Culler {
 	}
 
 	async #readOthers(path: string | undefined): Promise<void> {
-		const records = await this.api.allRecords();
+		const totals = await this.api.folderTotals();
 		if (this.folderPath !== path) return;
-		for (const other of records) {
-			if (other.path === path) continue;
-			const decisions = Object.values(other.decisions);
-			for (const record of decisions) this.#otherStats.add(record);
-			if (other.itemCount > 0 && decisions.length >= other.itemCount) this.#otherFinished++;
+		const others = { ...noOthers };
+		for (const { path: other, itemCount, counts } of totals) {
+			if (other === path) continue;
+			const decided = counts.hot + counts.not + counts.super;
+			others.decided += decided;
+			others.supers += counts.super;
+			if (itemCount > 0 && decided >= itemCount) others.finished++;
 		}
+		this.#others = others;
 		// Reading the open folder's stats folds them now, after its first paint, not when stats open.
 		void this.session.stats;
 	}
@@ -486,9 +493,15 @@ export class Culler {
 			const records = await this.api.allRecords();
 			return { all: computeStats(records.flatMap((other) => Object.values(other.decisions))) };
 		}
-		await this.#loadOthers();
+		this.#otherStats ??= this.api.allRecords(this.folderPath).then((records) => {
+			const tally = new StatsTally();
+			for (const other of records)
+				for (const record of Object.values(other.decisions)) tally.add(record);
+			return tally;
+		});
+		const others = await this.#otherStats;
 		const { stats } = this.session;
-		return { folder: stats.stats(), all: stats.stats([this.#otherStats]) };
+		return { folder: stats.stats(), all: stats.stats([others]) };
 	}
 
 	#expectPaint(keyTime: number): void {
@@ -523,9 +536,9 @@ export class Culler {
 		const { size } = this.session.decisions;
 		const finishedHere = this.items.length > 0 && size >= this.items.length;
 		return {
-			totalCulls: this.#otherStats.total + size,
-			totalSupers: this.#otherStats.count('super') + this.session.count('super'),
-			foldersFinished: this.#otherFinished + Number(finishedHere),
+			totalCulls: this.#others.decided + size,
+			totalSupers: this.#others.supers + this.session.count('super'),
+			foldersFinished: this.#others.finished + Number(finishedHere),
 			sessionCulls: this.sessionCulls,
 			sessionUndos: this.sessionUndos,
 			sessionUndoRate: this.sessionCulls === 0 ? 0 : this.sessionUndos / this.sessionCulls,

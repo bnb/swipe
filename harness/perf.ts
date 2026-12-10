@@ -12,6 +12,7 @@ import { parseArgs } from 'node:util';
 import type { Decision, DecisionRecord } from '../src/shared/types.ts';
 import { PreviewCache } from '../src/main/cache.ts';
 import { listFiles } from '../src/main/index/list.ts';
+import { storeVersion } from '../src/main/store.ts';
 import { pairFiles } from '../src/shared/pairing.ts';
 import { defaultPrefetch } from '../src/shared/prefetch.ts';
 import { cloneFile } from '../test/fixtures/clone.ts';
@@ -39,7 +40,10 @@ interface Burst {
 const layouts: CardLayout[] = ['paired', 'jpeg', 'raw'];
 const mb = (bytes: number) => Math.round(bytes / 2 ** 20);
 
-/** Decides the last 90% of the folder, so a run starts on undecided photos with a full store. */
+/**
+ * Decides the last 90% of the folder, so a run starts on undecided photos with a full store, saved
+ * the way the app leaves it on quit: a snapshot with no log, and the totals.
+ */
 async function seed(
 	folder: string,
 	userData: string
@@ -59,7 +63,9 @@ async function seed(
 		height: 4672
 	};
 	const decisions: Record<string, DecisionRecord> = {};
+	const counts: Record<Decision, number> = { hot: 0, not: 0, super: 0 };
 	for (const [index, item] of items.slice(from).entries()) {
+		counts[kinds[index % 4]]++;
 		decisions[item.id] = {
 			decision: kinds[index % 4],
 			at: 1796000000000 + index * 900,
@@ -71,7 +77,21 @@ async function seed(
 	const file = `${createHash('sha1').update(folder).digest('hex')}.json`;
 	await writeFile(
 		join(userData, 'folders', file),
-		JSON.stringify({ path: folder, itemCount: items.length, decisions, exported: {} })
+		JSON.stringify({
+			version: storeVersion,
+			seq: 0,
+			path: folder,
+			itemCount: items.length,
+			decisions,
+			exported: {}
+		})
+	);
+	await writeFile(
+		join(userData, 'totals.json'),
+		JSON.stringify({
+			version: storeVersion,
+			folders: [{ path: folder, itemCount: items.length, counts }]
+		})
 	);
 	return { decided: items.length - from, photos: items.length };
 }
@@ -292,7 +312,8 @@ async function measure(
 				burstP95Ms: burst.p95,
 				burstMaxMs: burst.max,
 				burstLongFrames: burst.longFrames,
-				burstFrameDraws: burst.frameDraws
+				burstFrameDraws: burst.frameDraws,
+				burstMainLagMs: burst.mainLagMs
 			});
 			const fast = await probe.burst(40);
 			const after = await probe.sample();
@@ -308,6 +329,7 @@ async function measure(
 				decidedBurstP95Ms: burst.p95,
 				decidedBurstMaxMs: burst.max,
 				decidedBurstLongFrames: burst.longFrames,
+				decidedBurstMainLagMs: burst.mainLagMs,
 				achievementsP95Ms: percentile(await probe.achievementMs(), 0.95),
 				statsOpenMs: await probe.statsOpenMs()
 			});
