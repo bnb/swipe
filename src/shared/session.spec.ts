@@ -192,6 +192,47 @@ describe('addMeta', () => {
 	});
 });
 
+describe('addMetas', () => {
+	it('should give metadata to photos opened without it', () => {
+		// Arrange
+		const session = new Session([['__proto__', record('hot')]]);
+
+		// Act
+		session.addMetas([['__proto__', { camera: 'ILCE-7M4' }]]);
+
+		// Assert
+		expect(session.stats.stats().by.camera.map((row) => row.key)).toEqual(['ILCE-7M4']);
+	});
+
+	it('should give metadata to a decision that undo puts back', () => {
+		// Arrange
+		const session = new Session([['a', record('hot')]]);
+		session.decide('a', record('not', { camera: 'Z 6' }), 0);
+		session.addMetas([['a', { camera: 'ILCE-7M4' }]]);
+
+		// Act
+		session.undoLast();
+
+		// Assert
+		expect(session.peek('a')?.meta).toEqual({ camera: 'ILCE-7M4' });
+	});
+	it('should leave decisions made since the open as they are', () => {
+		// Arrange
+		const session = new Session();
+		session.decide('a', record('hot', { camera: 'Z 6' }), 0);
+		session.decide('a', record('not'), 0);
+		session.decide('b', record('hot'), 1);
+		session.addMetas([['a', { camera: 'ILCE-7M4' }]]);
+
+		// Act
+		session.undoLast();
+		session.undoLast();
+
+		// Assert
+		expect(session.peek('a')?.meta).toEqual({ camera: 'Z 6' });
+	});
+});
+
 describe('stats', () => {
 	it('should keep stats current after they were first read', () => {
 		// Arrange

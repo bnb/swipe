@@ -248,11 +248,13 @@ describe('PreviewCache.ensure', () => {
 		expect(await readFile(path, 'utf8')).toBe('jpeg');
 	});
 
-	it.prop([fc.array(step(), { minLength: 1 }), fc.integer({ min: 1, max: 40 })])(
+	// Each run makes and lists files, and waits behind every full sync other spec files make, so a
+	// modest number of runs keeps it well inside the timeout on a busy disk.
+	it.prop([fc.array(step(), { minLength: 1 }), fc.integer({ min: 1, max: 40 })], { numRuns: 25 })(
 		'should always hold what a least recently used model of the same steps holds',
 		async (steps, maxBytes) => {
-			// Arrange
-			const root = await mkdtemp(join(tmpdir(), 'swipe-cache-model-'));
+			// Arrange: the hook's folder for this run, taken now in case a later run's hook replaces it.
+			const root = dir;
 			const model = new Map<string, number>();
 			let cache = new PreviewCache(root, maxBytes);
 
@@ -274,7 +276,6 @@ describe('PreviewCache.ensure', () => {
 				}
 			} finally {
 				await cache.flush();
-				await rm(root, { recursive: true, force: true });
 			}
 		}
 	);

@@ -2,6 +2,7 @@
 // decision folders. main.ts wires this to IPC; nothing here knows about windows.
 import { stat } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import { watch, type FSWatcher } from 'chokidar';
 import type { ExifTool } from 'exiftool-vendored';
 import { planMoves, validFolderName, type MovePlan } from '../shared/move-plan.ts';
@@ -66,6 +67,8 @@ export class Shoot {
 	/** Settles once metadata for every decision so far is saved with it. */
 	#describing: Promise<unknown> = Promise.resolve();
 	#notices: Notice[] = [];
+	/** Lets the rest of a listing held for the window's first photo go on. */
+	#release = () => {};
 
 	constructor(deps: ShootDeps) {
 		this.deps = deps;
@@ -93,9 +96,10 @@ export class Shoot {
 
 	/**
 	 * Opens a folder with the photos of its first part, so the first photo can show while the
-	 * rest is listed. The rest arrives through `onItems`.
+	 * rest is listed. The rest arrives through `onItems`; with `hold`, only once `shown` says
+	 * the first photo is on screen, so passing it on never competes with that photo.
 	 */
-	async open(path: string): Promise<OpenResult> {
+	async open(path: string, hold = false): Promise<OpenResult> {
 		const begin = performance.now();
 		const absolute = resolve(path);
 		try {
@@ -109,10 +113,15 @@ export class Shoot {
 				...this.deps.urls
 			});
 			this.folder = folder;
+			// An older folder's held listing goes on, to find it's no longer open and stop.
+			this.#release();
+			const shown = hold ? new Promise<void>((release) => (this.#release = release)) : undefined;
 			await this.#replayMoves(absolute);
 			const snapshot = await this.#snapshot(folder, first.done === true);
 			const firstMs = performance.now() - begin;
-			const listed = first.done ? Promise.resolve() : this.#listRest(folder, parts);
+			const listed = first.done
+				? Promise.resolve()
+				: Promise.resolve(shown).then(() => this.#listRest(folder, parts));
 			// Saving and watching wait for the whole listing, so they never hold up the first photo.
 			this.#listing = listed.then(() => this.#listed(folder, snapshot, begin, firstMs));
 			return { ok: true, folder: snapshot };
@@ -154,6 +163,8 @@ export class Shoot {
 				if (this.folder !== folder) return void (await parts.return(undefined));
 				folder.addItems(part.value);
 				this.deps.onItems({ path: folder.path, items: part.value, complete: false });
+				// Parts listed while the first photo showed are all waiting: let IPC in between them.
+				await setImmediate();
 			}
 		} catch (error) {
 			// A subfolder can't fail the listing; only the root going away can, and the watcher's
@@ -161,6 +172,11 @@ export class Shoot {
 			emit({ folder: { action: 'list', root: folder.path } }, error);
 		}
 		this.deps.onItems({ path: folder.path, items: [], complete: true });
+	}
+
+	/** The window has the open folder's first photo on screen, or none to show. */
+	shown(path: string): void {
+		if (this.folder?.path === path) this.#release();
 	}
 
 	current(path: string): Folder {
@@ -196,6 +212,15 @@ export class Shoot {
 			this.#describing = Promise.allSettled([this.#describing, described]);
 		}
 		return saved;
+	}
+
+	/**
+	 * The open folder's decisions' metadata as JSON `[id, meta]` pairs, which the window opened
+	 * without. JSON text crosses to the window as one string, where objects are copied one by one.
+	 */
+	async decisionMeta(path: string): Promise<string> {
+		const { decisions } = await this.deps.store.folder(this.current(path).path);
+		return JSON.stringify(Object.entries(decisions).map(([id, { meta }]) => [id, meta]));
 	}
 
 	/** Runs one export or move at a time, so quitting can wait for whichever is under way. */
@@ -397,6 +422,7 @@ export class Shoot {
 	}
 
 	async close(): Promise<void> {
+		this.#release();
 		await this.idle();
 		await this.#close();
 	}

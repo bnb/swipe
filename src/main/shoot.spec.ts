@@ -1,9 +1,10 @@
 import { chmod, link, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultMoveFolders } from '../shared/move-plan.ts';
-import type { FolderItems, Item } from '../shared/types.ts';
+import type { FolderItems, Item, ItemMeta } from '../shared/types.ts';
 import { testExifTool } from '../../test/exiftool.ts';
 import { writeFixture } from '../../test/fixtures/generate.ts';
 import { PreviewCache } from './cache.ts';
@@ -105,6 +106,45 @@ describe('Shoot.open', () => {
 			{ path: card, items: [{ id: 'dcim/101msdcf/dsc00002' }], complete: false },
 			{ path: card, items: [], complete: true }
 		]);
+	});
+
+	it('should hold the rest of a card until its own first photo is shown', async () => {
+		// Arrange
+		const card = await writeCard();
+		const asked: string[] = [];
+		shoot = make(async function* (root) {
+			for await (const items of indexFolder(root)) {
+				yield items;
+				asked.push(root);
+			}
+		});
+		await shoot.open(card, true);
+		shoot.shown(photos);
+		await setImmediate();
+		const askedBeforeShown = asked.length;
+
+		// Act
+		shoot.shown(card);
+		await shoot.idle();
+
+		// Assert
+		expect(askedBeforeShown).toBe(0);
+		expect(parts).toMatchObject([
+			{ path: card, items: [{ id: 'dcim/101msdcf/dsc00002' }], complete: false },
+			{ path: card, items: [], complete: true }
+		]);
+	});
+
+	it('should finish a held listing when closing', async () => {
+		// Arrange
+		const card = await writeCard();
+		await shoot.open(card, true);
+
+		// Act
+		await shoot.close();
+
+		// Assert
+		expect(parts.at(-1)).toEqual({ path: card, items: [], complete: true });
 	});
 
 	it('should open an empty folder as complete', async () => {
@@ -345,6 +385,29 @@ describe('Shoot.decide', () => {
 		expect(saved.decision).toBe('hot');
 		expect(saved.meta).toMatchObject({ width: 120, height: 80 });
 		expect(saved.meta.jpegBytes).toBeGreaterThan(0);
+	});
+});
+
+describe('Shoot.decisionMeta', () => {
+	it("should give each decision's metadata by photo", async () => {
+		// Arrange
+		await shoot.open(photos);
+		await shoot.decide(photos, 'dsc_0002', { decision: 'not', at: 1, ms: 1 });
+		await shoot.idle();
+
+		// Act
+		const metas = JSON.parse(await shoot.decisionMeta(photos)) as [string, ItemMeta][];
+
+		// Assert
+		expect(metas).toEqual([['dsc_0002', expect.objectContaining({ width: 120, height: 80 })]]);
+	});
+
+	it('should refuse a folder that is not open', async () => {
+		// Act
+		const read = shoot.decisionMeta(photos);
+
+		// Assert
+		await expect(read).rejects.toThrow('is not the open folder');
 	});
 });
 

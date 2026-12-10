@@ -1,5 +1,6 @@
 import { toast } from 'svelte-sonner';
 import { newlyUnlocked, type Achievement, type Metrics } from '../../shared/achievements.ts';
+import { fromColumns } from '../../shared/decision-columns.ts';
 import type { Paint } from '../../shared/harness.ts';
 import { filterItems, resumeCursor, Session } from '../../shared/session.ts';
 import { mergeItems } from '../../shared/pairing.ts';
@@ -10,7 +11,7 @@ import type {
 	ExportResult,
 	Filter,
 	FolderItems,
-	FolderSnapshot,
+	FolderView,
 	Item,
 	ItemMeta,
 	MovePreview,
@@ -68,7 +69,7 @@ export class Culler {
 	move = $state.raw<
 		| { step: 'plan'; preview: MovePreview }
 		| { step: 'moving'; done: number; total: number }
-		| { step: 'result'; result: MoveResult; undo: boolean }
+		| { step: 'result'; result: MoveResult<FolderView>; undo: boolean }
 		| undefined
 	>();
 	streak = $state(0);
@@ -95,6 +96,10 @@ export class Culler {
 	/** Parts of a folder that arrived before the folder itself was shown. */
 	#early: FolderItems[] = [];
 	#othersLoading: Promise<void> | undefined;
+	/** Whether the loaded folder's first photo is on screen, or it has none to show. */
+	#firstShown = false;
+	/** The open folder's decisions' metadata, read once per load after the first photo paints. */
+	#metaLoading: Promise<void> | undefined;
 	/** Every other folder's counts, read once per open instead of on every key. */
 	#others = noOthers;
 	/** Every other folder's decisions, read once per open when stats first show. */
@@ -211,8 +216,24 @@ export class Culler {
 			if (itemCount > 0 && decided >= itemCount) others.finished++;
 		}
 		this.#others = others;
-		// Reading the open folder's stats folds them now, after its first paint, not when stats open.
-		void this.session.stats;
+	}
+
+	/** Fills in the metadata the open left out of the decisions. Stats need it; nothing else does. */
+	#loadMeta(): Promise<void> {
+		this.#metaLoading ??= this.#readMeta(this.folderPath, this.session);
+		return this.#metaLoading;
+	}
+
+	async #readMeta(path: string | undefined, session: Session): Promise<void> {
+		if (!path) return;
+		const text = await this.api.decisionMeta(path).catch((error: unknown) => {
+			// Another folder opened meanwhile, and main no longer has this one.
+			if (this.session === session) throw error;
+		});
+		if (!text || this.session !== session) return;
+		session.addMetas(JSON.parse(text) as [string, ItemMeta][]);
+		// Folds the stats now, after the first paint, not when stats open.
+		void session.stats;
 	}
 
 	/**
@@ -239,13 +260,14 @@ export class Culler {
 	}
 
 	/** Shows a folder's photos and decisions, starting at the first undecided photo. */
-	#load(folder: FolderSnapshot): void {
+	#load(folder: FolderView): void {
 		this.cache?.dispose();
 		this.complete = folder.complete;
 		this.items = folder.items;
 		this.filter = 'all';
 		this.list = folder.items;
-		const session = new Session(folder.decisions);
+		const session = new Session(fromColumns(folder.decisions));
+		this.#metaLoading = undefined;
 		session.setList(folder.items);
 		this.session = session;
 		this.cursor = resumeCursor(folder.items, session);
@@ -267,6 +289,8 @@ export class Culler {
 			maxBytes
 		});
 		this.status = { kind: 'ready', path: folder.path };
+		this.#firstShown = false;
+		if (!this.current) this.#shown();
 		this.#refocus();
 		for (const batch of this.#early.splice(0)) this.folderItems(batch);
 	}
@@ -440,13 +464,23 @@ export class Culler {
 	}
 
 	/**
+	 * Once a folder's first photo is on screen, or it has none: what waited for it can come.
+	 * Main lists the rest of the folder, and the work here waits for the frame to go out.
+	 */
+	#shown(): void {
+		this.#firstShown = true;
+		if (this.folderPath) this.api.shown(this.folderPath);
+		this.whenPainted(() => void Promise.all([this.#loadOthers(), this.#loadMeta()]));
+	}
+
+	/**
 	 * Called by the view once whatever is at the cursor is on screen. `drew` says whether the
 	 * picture was drawn in this frame, rather than drawn ahead and swapped in.
 	 */
 	painted(id: string, drewPicture: boolean, drew = false): void {
 		const pending = this.#pendingPaint;
 		if (!drewPicture && pending?.preloaded && pending.id === id) this.blankFrames++;
-		if (drewPicture && !this.#othersLoading) this.whenPainted(() => void this.#loadOthers());
+		if (drewPicture && !this.#firstShown) this.#shown();
 		if (!pending || pending.id !== id || !drewPicture) return;
 		this.#pendingPaint = undefined;
 		pending.drew = drew;
@@ -499,7 +533,7 @@ export class Culler {
 				for (const record of Object.values(other.decisions)) tally.add(record);
 			return tally;
 		});
-		const others = await this.#otherStats;
+		const [others] = await Promise.all([this.#otherStats, this.#loadMeta()]);
 		const { stats } = this.session;
 		return { folder: stats.stats(), all: stats.stats([others]) };
 	}
