@@ -132,9 +132,7 @@ export class Shoot {
 		if (this.folder !== folder) return;
 		const { path, items } = folder;
 		this.#watch(path);
-		await this.deps.store.updateFolder(path, (saved) => {
-			saved.itemCount = items.length;
-		});
+		void this.deps.store.setItemCount(path, items.length);
 		await this.deps.store.saveSettings({ lastFolder: path });
 		emit({
 			folder: {
@@ -197,7 +195,7 @@ export class Shoot {
 			const described = folder.meta(id).then((meta) => store.addMeta(path, id, record.at, meta));
 			this.#describing = Promise.allSettled([this.#describing, described]);
 		}
-		return saved.then(() => store.saved(path));
+		return saved;
 	}
 
 	/** Runs one export or move at a time, so quitting can wait for whichever is under way. */
@@ -226,9 +224,11 @@ export class Shoot {
 		await this.#listing;
 		const folder = this.current(path);
 		await this.deps.store.flush();
-		const data = await this.deps.store.folder(path);
+		const saved = await this.deps.store.folder(path);
+		// The store's data changes only through its log, so the export works on its own copy.
+		const data = { ...saved, exported: { ...saved.exported } };
 		const result = await exportRatings(this.deps.exiftool, path, folder.items, data);
-		await this.deps.store.updateFolder(path, () => undefined);
+		await this.deps.store.setExported(path, data.exported);
 		emit({
 			export: { ...result, failed: result.failed.length, ms: Math.round(performance.now() - begin) }
 		});
@@ -383,9 +383,7 @@ export class Shoot {
 		const same = JSON.stringify(items) === JSON.stringify(folder.items);
 		if (same) return;
 		folder.setItems(items);
-		await this.deps.store.updateFolder(root, (saved) => {
-			saved.itemCount = items.length;
-		});
+		void this.deps.store.setItemCount(root, items.length);
 		if (notify) {
 			emit({ watch: { root, items: items.length } });
 			this.deps.onChanged(items);

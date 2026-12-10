@@ -61,6 +61,16 @@ export const budgets = {
 		enforce: true,
 		what: '200 decisions at 10/s with 90% decided, long animation frames'
 	},
+	burstMainLagMs: {
+		limit: 16,
+		enforce: false,
+		what: '200 decisions at 10/s, main event-loop delay, max'
+	},
+	decidedBurstMainLagMs: {
+		limit: 16,
+		enforce: true,
+		what: '200 decisions at 10/s with 90% decided, main event-loop delay, max'
+	},
 	mainRssMB: { limit: 300, enforce: false, what: 'main process RSS, peak' },
 	rendererMB: { limit: 400, enforce: false, what: 'renderer working set, peak' },
 	rendererGrowthMB: {

@@ -118,13 +118,14 @@ ipcMain.handle('preview-move', (_event, path: string, folders: MoveFolders) =>
 ipcMain.handle('move', (_event, path: string) => shoot.move(path));
 ipcMain.handle('undo-move', (_event, path: string) => shoot.undoMove(path));
 ipcMain.handle('notices', () => shoot.notices());
-ipcMain.handle('all-records', async () =>
-	(await store.allFolders()).map(({ path, itemCount, decisions }) => ({
+ipcMain.handle('all-records', async (_event, except?: string) =>
+	(await store.allFolders(except)).map(({ path, itemCount, decisions }) => ({
 		path,
 		itemCount,
 		decisions
 	}))
 );
+ipcMain.handle('folder-totals', () => store.totals());
 ipcMain.handle('settings', () => store.settings());
 ipcMain.handle('save-settings', (_event, patch: Partial<Settings>) => store.saveSettings(patch));
 ipcMain.on('log', (_event, fields: Record<string, unknown>) => emit(fields));
@@ -274,7 +275,7 @@ app.on('before-quit', (event) => {
 	// ends last.
 	void shoot
 		.close()
-		.then(() => Promise.all([store.flush(), cache.flush()]))
+		.then(() => Promise.all([store.close(), cache.flush()]))
 		.then(() => exiftool.end())
 		.catch(() => undefined)
 		.then(() => app.quit());

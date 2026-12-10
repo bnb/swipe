@@ -135,6 +135,13 @@ export interface FolderRecords {
 	decisions: Decisions;
 }
 
+/** A folder's decision counts, without the records, for achievements. */
+export interface FolderTotals {
+	path: string;
+	itemCount: number;
+	counts: Record<Decision, number>;
+}
+
 export type MenuAction =
 	| 'open'
 	| 'export'
@@ -162,7 +169,9 @@ export interface SwipeApi {
 	move(folder: string): Promise<MoveResult>;
 	undoMove(folder: string): Promise<MoveResult>;
 	notices(): Promise<Notice[]>;
-	allRecords(): Promise<FolderRecords[]>;
+	/** Every folder's records but `except`'s. Reads every decision ever made, so only stats asks. */
+	allRecords(except?: string): Promise<FolderRecords[]>;
+	folderTotals(): Promise<FolderTotals[]>;
 	settings(): Promise<Settings>;
 	saveSettings(patch: Partial<Settings>): Promise<Settings>;
 	log(event: Record<string, unknown>): void;
