@@ -3,8 +3,8 @@ import { access, open, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Tags } from 'exiftool-vendored';
 import { imageSize } from 'image-size';
-import { mergeItems } from '../shared/pairing.ts';
-import type { ImageSource, Item, ItemMeta, Prepared } from '../shared/types.ts';
+import { applyChanges, mergeItems } from '../shared/pairing.ts';
+import type { ImageSource, Item, ItemChanges, ItemMeta, Prepared } from '../shared/types.ts';
 import { PreviewCache } from './cache.ts';
 import { isWithin } from './confine.ts';
 import { displaySize, largestPreviewTag, toMeta, type ExifQueue } from './exif.ts';
@@ -63,8 +63,8 @@ function shown(bytes: Uint8Array, turn?: number): Omit<ImageSource, 'url'> {
  * nearest the cursor first.
  */
 export class Folder {
-	#byId: Map<string, Item>;
-	#served = new Set<string>();
+	readonly #byId = new Map<string, Item>();
+	readonly #served = new Set<string>();
 	/** What was worked out for each photo, by what it is, until its files change. */
 	readonly #known = new Map<string, Map<string, Promise<unknown>>>();
 	/** Each RAW preview's cache lookup, which extracts it again if the cache evicted it since. */
@@ -78,46 +78,41 @@ export class Folder {
 		this.path = path;
 		this.items = items;
 		this.deps = deps;
-		this.#byId = new Map(items.map((item) => [item.id, item]));
-		this.#served = this.#listed(items);
+		this.#add(items);
 	}
 
 	/** Takes in photos from the next part of the folder as it's listed. */
 	addItems(items: Item[]): void {
 		this.items = mergeItems(this.items, items);
+		this.#add(items);
+	}
+
+	/**
+	 * Takes in photos that came, went or changed files. Photos whose JPEG and RAW are the same keep
+	 * what was prepared for them; the rest are prepared again when asked.
+	 */
+	applyChanges(changes: ItemChanges): void {
+		this.items = applyChanges(this.items, changes);
+		const after = new Map(changes.changed.map((item) => [item.id, item]));
+		for (const id of [...changes.removed, ...after.keys()]) {
+			const before = this.#byId.get(id);
+			if (!before) continue;
+			for (const file of [before.jpeg, before.raw])
+				if (file) this.#served.delete(join(this.path, file));
+			this.#byId.delete(id);
+			const now = after.get(id);
+			if (now?.jpeg === before.jpeg && now?.raw === before.raw) continue;
+			this.#known.delete(id);
+			this.#previews.delete(id);
+		}
+		this.#add([...changes.added, ...changes.changed]);
+	}
+
+	#add(items: Item[]): void {
 		for (const item of items) {
 			this.#byId.set(item.id, item);
 			for (const file of [item.jpeg, item.raw]) if (file) this.#served.add(join(this.path, file));
 		}
-	}
-
-	#listed(items: Item[]): Set<string> {
-		return new Set(
-			items.flatMap((item) =>
-				[item.jpeg, item.raw].flatMap((file) => (file ? [join(this.path, file)] : []))
-			)
-		);
-	}
-
-	/**
-	 * Takes a fresh listing of the folder. Photos whose files are the same keep what was
-	 * prepared for them; ones whose files changed are prepared again when asked. Returns the ids
-	 * that changed or went away.
-	 */
-	setItems(items: Item[]): string[] {
-		const next = new Map(items.map((item) => [item.id, item]));
-		const stale = [...this.#byId].flatMap(([id, before]) => {
-			const after = next.get(id);
-			return after?.jpeg === before.jpeg && after?.raw === before.raw ? [] : [id];
-		});
-		for (const id of stale) {
-			this.#known.delete(id);
-			this.#previews.delete(id);
-		}
-		this.items = items;
-		this.#byId = next;
-		this.#served = this.#listed(items);
-		return stale;
 	}
 
 	/** What the window needs to show a photo's JPEG. No exiftool: only its first bytes are read. */

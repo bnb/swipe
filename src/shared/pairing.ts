@@ -1,4 +1,4 @@
-import type { Item } from './types.ts';
+import type { Item, ItemChanges } from './types.ts';
 
 export const rawExtensions = new Set([
 	'cr2',
@@ -124,4 +124,135 @@ export function mergeItems(list: readonly Item[], added: readonly Item[]): Item[
 	}
 	for (; from < list.length; from++) merged.push(list[from]);
 	return merged;
+}
+
+/**
+ * Takes in what changed and gives a sorted list the same items `pairFiles` gives for the files
+ * as they are now. `added` must be in list order, as `Pairer.changes` gives it.
+ */
+export function applyChanges(list: readonly Item[], changes: ItemChanges): Item[] {
+	const gone = new Set(changes.removed);
+	const now = new Map(changes.changed.map((item) => [item.id, item]));
+	const kept = list.flatMap((item) => (gone.has(item.id) ? [] : [now.get(item.id) ?? item]));
+	return mergeItems(kept, changes.added);
+}
+
+const sameItem = (a: Item, b: Item) =>
+	a.name === b.name &&
+	a.jpeg === b.jpeg &&
+	a.raw === b.raw &&
+	(a.sidecars ?? []).join('/') === (b.sidecars ?? []).join('/');
+
+/**
+ * `pairFiles` one file at a time: files come and go, and `changes` says which items that
+ * touched, so a folder being watched never has to be paired whole again. Each change looks only
+ * at the item its file belongs to and the sidecars that could belong to it.
+ */
+export class Pairer {
+	/** Each item's JPEG and RAW files, by item id. */
+	readonly #photos = new Map<string, Set<string>>();
+	/** Files that aren't photos, by every id they could be a sidecar of. */
+	readonly #byPrefix = new Map<string, Set<string>>();
+	readonly #others = new Set<string>();
+	/** Each item touched since the last `changes`, as it was before. */
+	#before = new Map<string, Item | undefined>();
+
+	add(paths: Iterable<string>): void {
+		for (const path of paths) this.#update(path, true);
+	}
+
+	remove(paths: Iterable<string>): void {
+		for (const path of paths) this.#update(path, false);
+	}
+
+	has(path: string): boolean {
+		const id = itemId(path);
+		return id === undefined ? this.#others.has(path) : this.#photos.get(id)?.has(path) === true;
+	}
+
+	/** Every file it holds, dotfiles left out. */
+	*files(): Generator<string> {
+		for (const files of this.#photos.values()) yield* files;
+		yield* this.#others;
+	}
+
+	/** The items that came, went or changed since the last call; `added` in list order. */
+	changes(): ItemChanges {
+		const changes: ItemChanges = { added: [], removed: [], changed: [] };
+		for (const [id, before] of this.#before) {
+			const after = this.#item(id);
+			if (!before && after) changes.added.push(after);
+			else if (before && !after) changes.removed.push(id);
+			else if (before && after && !sameItem(before, after)) changes.changed.push(after);
+		}
+		this.#before = new Map();
+		changes.added.sort(byId);
+		return changes;
+	}
+
+	#update(path: string, present: boolean): void {
+		if (splitPath(path).name.startsWith('.')) return;
+		const id = itemId(path);
+		if (id !== undefined) {
+			const files = this.#photos.get(id) ?? new Set<string>();
+			if (files.has(path) === present) return;
+			this.#touch(id);
+			// A photo coming or going can move sidecars between it and the photos named like them.
+			for (const other of this.#byPrefix.get(id) ?? [])
+				for (const owner of this.#owners(other)) this.#touch(owner);
+			if (present) this.#photos.set(id, files.add(path));
+			else if (files.delete(path) && files.size === 0) this.#photos.delete(id);
+			return;
+		}
+		if (this.#others.has(path) === present) return;
+		const [owner] = this.#owners(path);
+		if (owner !== undefined) this.#touch(owner);
+		for (const prefix of prefixes(path)) {
+			const others = this.#byPrefix.get(prefix) ?? new Set<string>();
+			if (present) this.#byPrefix.set(prefix, others.add(path));
+			else if (others.delete(path) && others.size === 0) this.#byPrefix.delete(prefix);
+		}
+		if (present) this.#others.add(path);
+		else this.#others.delete(path);
+	}
+
+	#touch(id: string): void {
+		if (!this.#before.has(id)) this.#before.set(id, this.#item(id));
+	}
+
+	/**
+	 * The photos a file that isn't one could be a sidecar of, longest name first. The first is the
+	 * one it belongs to.
+	 */
+	#owners(path: string): string[] {
+		return prefixes(path).filter((id) => this.#photos.has(id));
+	}
+
+	#item(id: string): Item | undefined {
+		const files = this.#photos.get(id);
+		if (!files) return undefined;
+		const item: Item = { id, name: '' };
+		for (const path of files) {
+			const kind = rawExtensions.has(split(path).ext) ? 'raw' : 'jpeg';
+			const current = item[kind];
+			if (current !== undefined && naturally(path, current) > 0) continue;
+			item[kind] = path;
+			// The JPEG names the photo, or the RAW if there's none.
+			if (kind === 'jpeg' || item.jpeg === undefined) item.name = split(splitPath(path).name).base;
+		}
+		const sidecars = [...(this.#byPrefix.get(id) ?? [])].filter(
+			(other) => this.#owners(other)[0] === id
+		);
+		if (sidecars.length > 0) item.sidecars = sidecars.toSorted(naturally);
+		return item;
+	}
+}
+
+/** The ids a file could be a sidecar of, longest first: `a.nef.xmp` gives `a.nef`, then `a`. */
+function prefixes(path: string): string[] {
+	const { dir, name } = splitPath(path);
+	const ids: string[] = [];
+	for (let dot = name.lastIndexOf('.'); dot > 0; dot = name.lastIndexOf('.', dot - 1))
+		ids.push(join(dir, name.slice(0, dot)).toLowerCase());
+	return ids;
 }

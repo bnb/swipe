@@ -294,7 +294,7 @@ describe('ImageCache', () => {
 		expect(images.get('p0', 'jpeg')).toEqual({ state: 'error', reason: 'gone' });
 	});
 
-	it('should forget photos whose files changed, so they load again', async () => {
+	it('should forget photos that went or whose files changed, so they load again', async () => {
 		// Arrange
 		const { images, bitmaps } = cache();
 		const list = items(3, true);
@@ -302,7 +302,7 @@ describe('ImageCache', () => {
 		await settle();
 
 		// Act
-		images.forget([list[0], { ...list[1], raw: undefined }]);
+		images.forget({ removed: ['p2'], changed: [list[0], { ...list[1], raw: undefined }] });
 		images.focus(list, 0, false);
 		await settle();
 
@@ -311,6 +311,7 @@ describe('ImageCache', () => {
 			bitmaps.filter((bitmap) => bitmap.url.endsWith(`photo/${id}.jpg`));
 		expect(decoded('p0')).toHaveLength(1);
 		expect(decoded('p1')).toHaveLength(2);
+		expect(decoded('p2')).toHaveLength(2);
 		expect(decoded('p1')[0].closed).toBe(true);
 		expect(images.get('p1', 'jpeg')?.state).toBe('ready');
 	});
@@ -330,7 +331,7 @@ describe('ImageCache', () => {
 		await settle();
 
 		// Act
-		images.forget([]);
+		images.forget({ removed: ['p0'], changed: [] });
 		release();
 		await settle();
 

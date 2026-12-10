@@ -5,7 +5,17 @@
 import { execFileSync } from 'node:child_process';
 import { constants } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { cp, mkdir, mkdtemp, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import {
+	cp,
+	mkdir,
+	mkdtemp,
+	readdir,
+	readFile,
+	realpath,
+	rename,
+	rm,
+	writeFile
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -234,6 +244,39 @@ class Probe {
 		return Math.round(ms);
 	}
 
+	/**
+	 * CPU of the folder index process, which holds the watcher, over `ms` of nothing happening, in
+	 * percent of one core. Main's own idle CPU (about 1% with the harness attached) isn't the
+	 * watcher's.
+	 */
+	async watcherIdleCpu(ms: number): Promise<number> {
+		const cpuSeconds = () =>
+			this.session.app.evaluate(
+				({ app }) =>
+					app.getAppMetrics().find((metric) => metric.name === 'swipe folder index')?.cpu
+						.cumulativeCPUUsage ?? 0
+			);
+		const before = await cpuSeconds();
+		await this.session.page.waitForTimeout(ms);
+		return (((await cpuSeconds()) - before) * 1000 * 100) / ms;
+	}
+
+	/** Main thread CPU while the last folder's watcher started, from the app's log. */
+	async watchSetupMs(): Promise<number | undefined> {
+		const logs = join(this.session.options.userData, 'logs');
+		for (let tries = 0; tries < 50; tries++) {
+			const files = (await readdir(logs).catch(() => [])).filter((file) => file.endsWith('.jsonl'));
+			const lines = (await Promise.all(files.map((file) => readFile(join(logs, file), 'utf8'))))
+				.join('\n')
+				.split('\n')
+				.filter((line) => line.includes('"action":"start"'));
+			const last = lines.at(-1);
+			if (last) return (JSON.parse(last) as { watch: { mainMs: number } }).watch.mainMs;
+			await this.session.page.waitForTimeout(100);
+		}
+		return undefined;
+	}
+
 	/** Clones a photo into the folder and times how long the window takes to count it. */
 	async watchMs(folder: string): Promise<number> {
 		const dir = join(folder, 'DCIM', '100MSDCF');
@@ -295,7 +338,10 @@ async function measure(
 			await probe.session.page.waitForTimeout(1000);
 			settled = await probe.sample();
 		}
+		const watchSetupMs = await probe.watchSetupMs();
+		const watchIdleCpuPct = await probe.watcherIdleCpu(5000);
 		const run: Record<string, unknown> = { mode, decided, ...opened, openMainLagMs, settled };
+		Object.assign(run, { watchSetupMs, watchIdleCpuPct });
 		raw.push(run);
 		if (mode === 'warm') {
 			into.firstPaintWarmMs = opened.firstPaintMs;
@@ -305,6 +351,7 @@ async function measure(
 		run.burst = burst;
 		run.afterBurst = await probe.sample();
 		if (mode === 'cold') {
+			Object.assign(into, { watchSetupMs, watchIdleCpuPct });
 			Object.assign(into, {
 				firstPaintColdMs: opened.firstPaintMs,
 				listReadyMs: opened.listReadyMs,

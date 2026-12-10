@@ -405,6 +405,21 @@
 							}
 						}
 					}
+				},
+				{
+					"required": ["moveFiles"],
+					"properties": {
+						"moveFiles": {
+							"description": "Renames from outside the app, [from, to] relative to the open folder; ../ reaches out of it.",
+							"type": "array",
+							"items": {
+								"type": "array",
+								"prefixItems": [{ "type": "string" }, { "type": "string" }],
+								"minItems": 2,
+								"maxItems": 2
+							}
+						}
+					}
 				}
 			]
 		}

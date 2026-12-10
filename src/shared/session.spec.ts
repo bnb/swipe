@@ -165,6 +165,20 @@ describe('addToList', () => {
 	});
 });
 
+describe('removeFromList', () => {
+	it('should stop counting decided photos that leave the list, once', () => {
+		// Arrange
+		const session = new Session({ a: record('hot'), b: record('not') });
+		session.setList(['a', 'b', 'c'].map(item));
+
+		// Act
+		session.removeFromList(['a', 'a', 'c', 'z']);
+
+		// Assert
+		expect(session.count('listed')).toBe(1);
+	});
+});
+
 describe('addMeta', () => {
 	it('should give metadata to a photo decided before it was read', () => {
 		// Arrange

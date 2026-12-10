@@ -2,10 +2,12 @@ import { fc, it } from '@fast-check/vitest';
 import { describe, expect } from 'vitest';
 import type { Item } from './types.ts';
 import {
+	applyChanges,
 	itemId,
 	jpegExtensions,
 	mergeItems,
 	naturally,
+	Pairer,
 	pairFiles,
 	rawExtensions
 } from './pairing.ts';
@@ -291,6 +293,116 @@ describe('mergeItems', () => {
 	);
 });
 
+describe('Pairer', () => {
+	it('should give the photos it was handed as added, in list order', () => {
+		// Arrange
+		const pairer = new Pairer();
+
+		// Act
+		pairer.add(['B.JPG', 'A.NEF', 'A.JPG']);
+
+		// Assert
+		expect(pairer.changes()).toEqual({
+			added: pairFiles(['A.JPG', 'A.NEF', 'B.JPG']),
+			removed: [],
+			changed: []
+		});
+	});
+
+	it('should say a photo changed when one of its files goes, and went when the last does', () => {
+		// Arrange
+		const pairer = new Pairer();
+		pairer.add(['A.JPG', 'A.NEF']);
+		pairer.changes();
+
+		// Act
+		pairer.remove(['A.NEF']);
+		const first = pairer.changes();
+		pairer.remove(['A.JPG']);
+		const second = pairer.changes();
+
+		// Assert
+		expect(first).toEqual({
+			added: [],
+			removed: [],
+			changed: [{ id: 'a', name: 'A', jpeg: 'A.JPG' }]
+		});
+		expect(second).toEqual({ added: [], removed: ['a'], changed: [] });
+	});
+
+	it('should hand a sidecar to a photo with a longer matching name once it comes', () => {
+		// Arrange
+		const pairer = new Pairer();
+		pairer.add(['A.JPG', 'A.NEF.xmp']);
+		pairer.changes();
+
+		// Act
+		pairer.add(['A.NEF']);
+
+		// Assert
+		expect(pairer.changes().changed).toEqual([
+			{ id: 'a', name: 'A', jpeg: 'A.JPG', raw: 'A.NEF', sidecars: ['A.NEF.xmp'] }
+		]);
+	});
+
+	it('should say nothing changed for a file it already has, or one it never had', () => {
+		// Arrange
+		const pairer = new Pairer();
+		pairer.add(['A.JPG', 'notes.txt']);
+		pairer.changes();
+
+		// Act
+		pairer.add(['A.JPG', 'notes.txt', '.DS_Store']);
+		pairer.remove(['B.JPG', 'other.txt']);
+
+		// Assert
+		expect(pairer.changes()).toEqual({ added: [], removed: [], changed: [] });
+		expect([...pairer.files()].toSorted()).toEqual(['A.JPG', 'notes.txt']);
+	});
+
+	it.prop([filesComingAndGoing()])(
+		'should always match pairing every file there is, as files come and go',
+		({ start, batches }) => {
+			// Arrange
+			const pairer = new Pairer();
+			const files = new Set(start);
+			pairer.add(start);
+			let list = applyChanges([], pairer.changes());
+
+			for (const batch of batches) {
+				// Act
+				for (const [path, present] of batch) {
+					if (present) files.add(path);
+					else files.delete(path);
+					if (present) pairer.add([path]);
+					else pairer.remove([path]);
+				}
+				list = applyChanges(list, pairer.changes());
+
+				// Assert
+				expect(list).toEqual(pairFiles(files));
+			}
+		}
+	);
+});
+
+describe('applyChanges', () => {
+	it('should drop what went, swap in what changed and slot in what came', () => {
+		// Arrange
+		const list = pairFiles(['A.JPG', 'B.JPG', 'D.JPG']);
+
+		// Act
+		const next = applyChanges(list, {
+			added: pairFiles(['C.JPG']),
+			removed: ['a'],
+			changed: pairFiles(['D.JPG', 'D.NEF'])
+		});
+
+		// Assert
+		expect(next).toEqual(pairFiles(['B.JPG', 'C.JPG', 'D.JPG', 'D.NEF']));
+	});
+});
+
 // Helpers
 
 function photoName() {
@@ -335,4 +447,22 @@ function anyName() {
 	return fc
 		.array(fc.constantFrom('e', 'E', 'é', 'é', '1', '01', '10', '_'), { maxLength: 4 })
 		.map((parts) => parts.join(''));
+}
+
+/**
+ * Files in a few folders, some sharing a name in another case, with sidecars named after one or
+ * two of their photo's extensions, then batches of them coming and going.
+ */
+function filesComingAndGoing() {
+	const name = fc
+		.tuple(
+			fc.constantFrom('A', 'a', 'A.nef', 'B', '.A'),
+			fc.constantFrom('JPG', 'jpeg', 'NEF', 'xmp', 'NEF.xmp', 'txt')
+		)
+		.map(([base, ext]) => `${base}.${ext}`);
+	const path = fc
+		.tuple(fc.constantFrom('', 'D/', 'd/'), name)
+		.map(([folder, file]) => `${folder}${file}`);
+	const batch = fc.array(fc.tuple(path, fc.boolean()));
+	return fc.record({ start: fc.uniqueArray(path), batches: fc.array(batch) });
 }

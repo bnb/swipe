@@ -108,7 +108,7 @@
 		if (api.harness) exposeHarness(culler);
 		const offMenu = api.onMenu(run);
 		const offOpen = api.onOpenPath((path) => void culler.open(path));
-		const offChanged = api.onFolderChanged((items) => culler.folderChanged(items));
+		const offChanged = api.onFolderChanged((changes) => culler.folderChanged(changes));
 		const offItems = api.onFolderItems((batch) => culler.folderItems(batch));
 		void showNotices();
 		return () => {

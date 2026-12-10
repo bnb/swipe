@@ -7,13 +7,14 @@ import { writeFixture } from '../../test/fixtures/generate.ts';
 import { testExifTool } from '../../test/exiftool.ts';
 import { PreviewCache } from './cache.ts';
 import { ExifQueue } from './exif.ts';
-import { Folder } from './folder.ts';
+import { Folder, type FolderDeps } from './folder.ts';
 import { listItems } from './index/list.ts';
 
 const exiftool = testExifTool();
 let dir: string;
 let photos: string;
 let folder: Folder;
+let deps: FolderDeps;
 
 beforeAll(async () => {
 	dir = await mkdtemp(join(tmpdir(), 'swipe-folder-'));
@@ -54,12 +55,13 @@ beforeAll(async () => {
 		]
 	});
 	const items = await listItems(photos);
-	folder = new Folder(photos, items, {
+	deps = {
 		exif: new ExifQueue(exiftool),
 		cache: new PreviewCache(join(dir, 'cache'), 10_000_000),
 		urlFor: (path) => `test://${path}`,
 		previewUrlFor: (id) => `preview://${id}`
-	});
+	};
+	folder = new Folder(photos, items, deps);
 });
 
 afterAll(async () => {
@@ -99,23 +101,45 @@ describe('Folder.addItems', () => {
 	});
 });
 
-describe('Folder.setItems', () => {
-	it('should forget what it prepared only for photos whose files changed', async () => {
+describe('Folder.applyChanges', () => {
+	it('should forget what it prepared only for photos whose JPEG or RAW changed', async () => {
 		// Arrange
 		const items = await listItems(photos);
-		const first = await folder.prepare('dsc_0001');
-		const portrait = await folder.prepare('portrait');
+		const own = new Folder(photos, items, deps);
+		const byId = new Map(items.map((item) => [item.id, item]));
+		const first = await own.prepare('dsc_0001');
+		const portrait = await own.prepare('portrait');
 
 		// Act
-		const stale = folder.setItems(
-			items.map((item) => (item.id === 'portrait' ? { ...item, raw: 'PORTRAIT.NEF' } : item))
-		);
+		own.applyChanges({
+			added: [],
+			removed: [],
+			changed: [
+				{ ...byId.get('dsc_0001')!, sidecars: ['DSC_0001.xmp'] },
+				{ ...byId.get('portrait')!, raw: 'PORTRAIT.NEF' }
+			]
+		});
 
 		// Assert
-		expect(stale).toEqual(['portrait']);
-		expect(await folder.prepare('dsc_0001')).toBe(first);
-		expect(await folder.prepare('portrait')).not.toBe(portrait);
-		folder.setItems(items);
+		expect(await own.prepare('dsc_0001')).toBe(first);
+		expect(await own.prepare('portrait')).not.toBe(portrait);
+	});
+
+	it('should stop serving the files of a photo that went, and serve one that came', async () => {
+		// Arrange
+		const items = await listItems(photos);
+		const own = new Folder(photos, items, deps);
+		const [gone] = items;
+		const came = { id: 'new', name: 'NEW', jpeg: 'NEW.JPG' };
+
+		// Act
+		own.applyChanges({ added: [came], removed: [gone.id, 'never-listed'], changed: [] });
+
+		// Assert
+		expect(own.items.map((item) => item.id)).toContain('new');
+		expect(own.items.map((item) => item.id)).not.toContain(gone.id);
+		expect(await own.serves(join(photos, gone.jpeg ?? gone.raw ?? ''))).toBe(false);
+		expect(await own.prepare(gone.id)).toEqual({ id: gone.id, error: 'Not in this folder' });
 	});
 });
 

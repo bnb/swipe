@@ -1,16 +1,11 @@
-import { EventEmitter } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { cp, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import type { ItemChanges } from '../../shared/types.ts';
 import { writeFixture } from '../../../test/fixtures/generate.ts';
-import {
-	answerer,
-	Indexer,
-	type IndexProcess,
-	type ListReply,
-	type ListRequest
-} from './indexer.ts';
+import { LocalIndexProcess } from '../../../test/index-process.ts';
+import { answerer, Indexer, type IndexReply, type IndexWatch } from './indexer.ts';
 
 let dir: string;
 let card: string;
@@ -33,11 +28,11 @@ afterAll(async () => {
 describe('Indexer.list', () => {
 	it('should hand on each part of the folder the process lists', async () => {
 		// Arrange
-		const indexer = new Indexer(() => new FakeProcess());
+		const indexer = track(new Indexer(() => new LocalIndexProcess()));
 		indexer.start();
 
 		// Act
-		const parts = await ids(indexer.list(card));
+		const parts = await ids(indexer.list(card, recorder()));
 
 		// Assert
 		expect(parts).toEqual([['dcim/100msdcf/dsc00001'], ['dcim/101msdcf/dsc00002']]);
@@ -45,10 +40,10 @@ describe('Indexer.list', () => {
 
 	it('should fail with the code the process gave', async () => {
 		// Arrange
-		const indexer = new Indexer(() => new FakeProcess());
+		const indexer = new Indexer(() => new LocalIndexProcess());
 
 		// Act
-		const listing = ids(indexer.list(join(dir, 'missing')));
+		const listing = ids(indexer.list(join(dir, 'missing'), recorder()));
 
 		// Assert
 		await expect(listing).rejects.toMatchObject({ code: 'ENOENT' });
@@ -56,10 +51,10 @@ describe('Indexer.list', () => {
 
 	it('should give each listing only the replies to its own request', async () => {
 		// Arrange
-		const child = new FakeProcess({ answers: false });
+		const child = new LocalIndexProcess({ answers: false });
 		const indexer = new Indexer(() => child);
-		const earlier = ids(indexer.list(card));
-		const later = ids(indexer.list(join(dir, 'other')));
+		const earlier = ids(indexer.list(card, recorder()));
+		const later = ids(indexer.list(join(dir, 'other'), recorder()));
 		const [first, second] = child.requests;
 
 		// Act
@@ -74,56 +69,173 @@ describe('Indexer.list', () => {
 
 	it('should fail a listing the process died during, and start a new process for the next', async () => {
 		// Arrange
-		const dying = new FakeProcess({ answers: false });
+		const dying = new LocalIndexProcess({ answers: false });
 		const processes = [dying];
-		const indexer = new Indexer(() => processes.shift() ?? new FakeProcess());
-		const stuck = indexer.list(card).next();
+		const indexer = track(new Indexer(() => processes.shift() ?? new LocalIndexProcess()));
+		const stuck = indexer.list(card, recorder()).next();
 
 		// Act
 		dying.die();
 
 		// Assert
 		await expect(stuck).rejects.toThrow('The folder listing stopped');
-		expect(await ids(indexer.list(card))).toHaveLength(2);
+		expect(await ids(indexer.list(card, recorder()))).toHaveLength(2);
+	});
+});
+
+describe('Indexer watching', () => {
+	it('should pass on the watcher starting, changes and failures for the folder it listed last', async () => {
+		// Arrange
+		const child = new LocalIndexProcess({ answers: false });
+		const indexer = new Indexer(() => child);
+		const watch = recorder();
+		void ids(indexer.list(card, recorder()));
+		void ids(indexer.list(card, watch));
+		const [first, second] = child.requests;
+		const changes = { added: [], removed: ['dsc00001'], changed: [] };
+
+		// Act
+		child.emit('message', { id: second.id, watching: true });
+		child.emit('message', { id: first.id, changes });
+		child.emit('message', { id: second.id, changes });
+		child.emit('message', { id: second.id, failed: 'too many files open' });
+
+		// Assert
+		expect(watch.changes).toEqual([changes]);
+		expect(watch.errors).toEqual(['too many files open']);
+		expect(watch.starts).toBe(1);
+	});
+
+	it('should say the watch is lost when the process dies', async () => {
+		// Arrange
+		const child = new LocalIndexProcess({ answers: false });
+		const indexer = new Indexer(() => child);
+		const watch = recorder();
+		const listing = ids(indexer.list(card, watch));
+
+		// Act
+		child.die();
+
+		// Assert
+		await expect(listing).rejects.toThrow('The folder listing stopped');
+		expect(watch.errors).toEqual(['The folder index stopped']);
+	});
+
+	it('should pass on nothing once stopped', () => {
+		// Arrange
+		const child = new LocalIndexProcess({ answers: false });
+		const indexer = new Indexer(() => child);
+		const watch = recorder();
+		void ids(indexer.list(card, watch));
+		const [request] = child.requests;
+
+		// Act
+		indexer.stop();
+		child.emit('message', { id: request.id, changes: { added: [], removed: ['x'], changed: [] } });
+
+		// Assert
+		expect(watch.changes).toEqual([]);
+		expect(child.requests.at(-1)).toMatchObject({ stop: true });
+	});
+});
+
+describe('Indexer.check', () => {
+	it('should resolve once the changes it found reached the watch', async () => {
+		// Arrange
+		const folder = await copyOfCard('check');
+		const indexer = track(new Indexer(() => new LocalIndexProcess()));
+		const watch = recorder();
+		await ids(indexer.list(folder, watch));
+		await writeFixture(folder, { files: [{ name: 'DCIM/100MSDCF/DSC00003.JPG', kind: 'text' }] });
+
+		// Act
+		await indexer.check(['DCIM/100MSDCF/DSC00003.JPG', 'DCIM/100MSDCF/DSC00001.JPG']);
+
+		// Assert
+		expect(watch.changes.flatMap((change) => change.added.map((item) => item.id))).toContain(
+			'dcim/100msdcf/dsc00003'
+		);
+	});
+
+	it('should do nothing with no folder watched', async () => {
+		// Arrange
+		const indexer = new Indexer(() => new LocalIndexProcess());
+
+		// Act
+		const checked = indexer.check(['DSC00001.JPG']);
+
+		// Assert
+		await expect(checked).resolves.toBeUndefined();
 	});
 });
 
 describe('answerer', () => {
 	it('should stop listing a folder once a newer one is asked for', async () => {
 		// Arrange
-		const replies: ListReply[] = [];
+		const replies: IndexReply[] = [];
 		const answer = answerer((reply) => replies.push(reply));
 
 		// Act
 		await Promise.all([answer({ id: 1, root: card }), answer({ id: 2, root: card })]);
 
 		// Assert
-		expect(replies.map((reply) => reply.id)).toEqual([2, 2, 2]);
+		await answer({ id: 3, stop: true });
+		expect(
+			replies.filter((reply) => 'items' in reply || 'done' in reply).map((reply) => reply.id)
+		).toEqual([2, 2, 2]);
+	});
+
+	it('should answer a check with nothing watched', async () => {
+		// Arrange
+		const replies: IndexReply[] = [];
+		const answer = answerer((reply) => replies.push(reply));
+
+		// Act
+		await answer({ id: 1, check: ['DSC00001.JPG'] });
+
+		// Assert
+		expect(replies).toEqual([{ id: 1, done: true }]);
 	});
 });
 
 // Helpers
 
-/** Runs the process side in this one. One that doesn't answer hangs until it dies. */
-class FakeProcess extends EventEmitter implements IndexProcess {
-	readonly #answer = answerer((reply) => this.emit('message', reply));
-	readonly #answers: boolean;
+const indexers: Indexer[] = [];
 
-	constructor({ answers = true } = {}) {
-		super();
-		this.#answers = answers;
-	}
+/** Stops the indexer's watcher after the test. */
+function track(indexer: Indexer): Indexer {
+	indexers.push(indexer);
+	return indexer;
+}
 
-	readonly requests: ListRequest[] = [];
+afterEach(() => {
+	for (const indexer of indexers.splice(0)) indexer.stop();
+});
 
-	postMessage(request: ListRequest): void {
-		this.requests.push(request);
-		if (this.#answers) void this.#answer(request);
-	}
+function recorder(): IndexWatch & {
+	started: () => void;
+	starts: number;
+	changes: ItemChanges[];
+	errors: string[];
+} {
+	const changes: ItemChanges[] = [];
+	const errors: string[] = [];
+	return {
+		starts: 0,
+		started() {
+			this.starts++;
+		},
+		changes,
+		errors,
+		changed: (change) => changes.push(change),
+		failed: (error) => errors.push(error.message)
+	};
+}
 
-	die(): void {
-		this.emit('exit', 1);
-	}
+async function copyOfCard(name: string): Promise<string> {
+	const copy = join(dir, name);
+	await cp(card, copy, { recursive: true });
+	return copy;
 }
 
 async function ids(parts: AsyncIterable<{ id: string }[]>): Promise<string[][]> {

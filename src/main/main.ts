@@ -84,9 +84,9 @@ const shoot = new Shoot({
 	cache,
 	urls: { urlFor, previewUrlFor },
 	journals: join(userData, 'moves'),
-	index: (root) => indexer.list(root),
+	index: indexer,
 	onItems: (batch) => window?.webContents.send('folder-items', batch),
-	onChanged: (items) => window?.webContents.send('folder-changed', items),
+	onChanged: (changes) => window?.webContents.send('folder-changed', changes),
 	onMoveProgress: (done, total) => window?.webContents.send('move-progress', done, total),
 	moveStepDelayMs: process.env.SWIPE_HARNESS ? Number(process.env.SWIPE_MOVE_STEP_DELAY_MS ?? 0) : 0
 });

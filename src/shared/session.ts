@@ -74,6 +74,11 @@ export class Session {
 		}
 	}
 
+	/** Takes out photos that left the list. */
+	removeFromList(ids: Iterable<string>): void {
+		for (const id of ids) if (this.#listed.delete(id) && this.peek(id)) this.#add('listed', -1);
+	}
+
 	decide(id: string, record: DecisionRecord, cursor: number): void {
 		this.undo.push({ id, previous: this.peek(id), cursor });
 		this.#set(id, record);

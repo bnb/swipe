@@ -1,25 +1,29 @@
-import { chmod, link, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, link, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { setImmediate } from 'node:timers/promises';
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setImmediate, setTimeout as sleep } from 'node:timers/promises';
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { defaultMoveFolders } from '../shared/move-plan.ts';
-import type { FolderItems, Item, ItemMeta } from '../shared/types.ts';
+import type { FolderChanges, FolderItems, Item, ItemMeta } from '../shared/types.ts';
 import { testExifTool } from '../../test/exiftool.ts';
 import { writeFixture } from '../../test/fixtures/generate.ts';
+import { LocalIndexProcess } from '../../test/index-process.ts';
 import { PreviewCache } from './cache.ts';
 import { ExifQueue } from './exif.ts';
-import { indexFolder } from './index/list.ts';
+import { Indexer } from './index/indexer.ts';
+import { settleMs } from './index/watch.ts';
 import { Journal } from './move.ts';
-import { Shoot, type ShootDeps } from './shoot.ts';
+import { Shoot } from './shoot.ts';
 import { Store } from './store.ts';
 
 const exiftool = testExifTool();
 let base: string;
 let photos: string;
 let shoot: Shoot;
-let changes: Item[][];
+let changes: FolderChanges[];
 let parts: FolderItems[];
+/** The index process of the shoot made last. */
+let local: LocalIndexProcess | undefined;
 
 beforeEach(async () => {
 	base = await mkdtemp(join(tmpdir(), 'swipe-shoot-'));
@@ -112,10 +116,10 @@ describe('Shoot.open', () => {
 		// Arrange
 		const card = await writeCard();
 		const asked: string[] = [];
-		shoot = make(async function* (root) {
-			for await (const items of indexFolder(root)) {
+		shoot = make(async function* (listing) {
+			for await (const items of listing) {
 				yield items;
-				asked.push(root);
+				asked.push(card);
 			}
 		});
 		await shoot.open(card, true);
@@ -211,6 +215,7 @@ describe('Shoot.move', () => {
 		const preview = await shoot.previewMove(photos, defaultMoveFolders);
 		const moved = await shoot.move(photos);
 		const undone = await shoot.undoMove(photos);
+		await sleep(settleMs * 4);
 
 		// Assert
 		expect(preview.summary.super.photos).toBe(1);
@@ -230,6 +235,8 @@ describe('Shoot.move', () => {
 			'DSC_0002.JPG',
 			'DSC_0002.xmp'
 		]);
+		// The window has every change from the results; none comes twice.
+		expect(changes).toEqual([]);
 	});
 
 	it('should refuse folder names that leave the shoot, and a move nobody previewed', async () => {
@@ -252,47 +259,72 @@ describe('Shoot watching', () => {
 		await shoot.idle();
 
 		// Act
-		await writeFixture(photos, {
-			files: [{ name: 'DSC_0003.JPG', kind: 'jpeg', width: 60, height: 40 }]
-		});
+		await addUntilSeen('DSC_0003.JPG');
 
 		// Assert
-		await vi.waitFor(() => expect(changes.at(-1)?.map((item) => item.id)).toContain('dsc_0003'), {
-			timeout: 5000
-		});
+		expect(changes).toEqual([
+			{
+				path: photos,
+				added: [{ id: 'dsc_0003', name: 'DSC_0003', jpeg: 'DSC_0003.JPG' }],
+				removed: [],
+				changed: []
+			}
+		]);
+		expect(shoot.folder?.items.map((item) => item.id)).toContain('dsc_0003');
 	});
-});
 
-describe('Shoot watching', () => {
 	it('should stay quiet about files that are not photos', async () => {
-		// Arrange: a first change proves the watcher is listening.
+		// Arrange
 		await shoot.open(photos);
-		await writeFixture(photos, {
-			files: [{ name: 'DSC_0009.JPG', kind: 'jpeg', width: 60, height: 40 }]
-		});
-		await vi.waitFor(() => expect(changes).toHaveLength(1), { timeout: 5000 });
-		const seen = changes.length;
+		await addUntilSeen('DSC_0009.JPG');
 
 		// Act
 		await writeFile(join(photos, 'notes.txt'), 'hello');
-		// Long past the watcher's write settling (300 ms) and relist debounce (250 ms).
-		await new Promise((done) => setTimeout(done, 1500));
+		await sleep(settleMs * 4);
 
 		// Assert
-		expect(changes).toHaveLength(seen);
+		expect(changes).toHaveLength(1);
 	});
 
-	it('should stay quiet when the open folder itself is deleted', async () => {
+	it('should watch the folder again once it is opened after its watch was lost', async () => {
 		// Arrange
 		await shoot.open(photos);
-		const seen = changes.length;
+		await shoot.idle();
+		local?.die();
 
 		// Act
-		await rm(photos, { recursive: true });
-		await new Promise((done) => setTimeout(done, 900));
+		const reopened = await shoot.open(photos);
+		await shoot.idle();
 
 		// Assert
-		expect(changes).toHaveLength(seen);
+		expect(reopened.ok).toBe(true);
+		await addUntilSeen('DSC_0003.JPG');
+	});
+
+	it('should hold changes until the listing they follow is passed on', async () => {
+		// Arrange
+		const card = await writeCard();
+		const gate = Promise.withResolvers<void>();
+		shoot = make(held(gate.promise));
+		await shoot.open(card);
+		const added = join(card, 'DCIM', '100MSDCF', 'DSC00003.JPG');
+		for (let write = 0; write < 5; write++) {
+			await appendFile(added, 'jpeg');
+			await sleep(settleMs / 2);
+		}
+		await sleep(settleMs * 4);
+		const beforeListed = changes.length;
+
+		// Act
+		gate.resolve();
+		await shoot.idle();
+
+		// Assert
+		expect(beforeListed).toBe(0);
+		expect(parts.at(-1)).toMatchObject({ complete: true });
+		expect(changes.map((change) => change.added.map((item) => item.id))).toEqual([
+			['dcim/100msdcf/dsc00003']
+		]);
 	});
 });
 
@@ -466,7 +498,9 @@ describe('Shoot.exportRatings', () => {
 
 // Helpers
 
-function make(index: ShootDeps['index'] = indexFolder): Shoot {
+/** A shoot listing and watching in this process; `wrap` stands between it and each listing. */
+function make(wrap: Wrap = (listing) => listing): Shoot {
+	const indexer = new Indexer(() => (local = new LocalIndexProcess()));
 	const store = new Store(join(base, 'data'), () => undefined, 5);
 	return new Shoot({
 		store,
@@ -475,9 +509,13 @@ function make(index: ShootDeps['index'] = indexFolder): Shoot {
 		cache: new PreviewCache(join(base, 'previews'), 10_000_000),
 		urls: { urlFor: (path) => path, previewUrlFor: (id) => id },
 		journals: join(base, 'moves'),
-		index,
+		index: {
+			list: (root, watch) => wrap(indexer.list(root, watch)),
+			check: (paths) => indexer.check(paths),
+			stop: () => indexer.stop()
+		},
 		onItems: (part) => parts.push(part),
-		onChanged: (items) => changes.push(items),
+		onChanged: (change) => changes.push(change),
 		onMoveProgress: () => undefined
 	});
 }
@@ -494,14 +532,29 @@ async function writeCard(): Promise<string> {
 	return card;
 }
 
+type Wrap = (listing: AsyncGenerator<Item[]>) => AsyncGenerator<Item[]>;
+
 /** Lists a folder, but holds every part after the first until `gate` settles. */
-function held(gate: Promise<void>): ShootDeps['index'] {
-	return async function* (root) {
+function held(gate: Promise<void>): Wrap {
+	return async function* (listing) {
 		let first = true;
-		for await (const items of indexFolder(root)) {
+		for await (const items of listing) {
 			if (!first) await gate;
 			first = false;
 			yield items;
 		}
 	};
+}
+
+/**
+ * Writes a photo into the open folder until the window hears of it: FSEvents starts listening a
+ * moment after the watch does, and a write before that goes unheard.
+ */
+async function addUntilSeen(name: string): Promise<void> {
+	const seen = changes.length;
+	for (let tries = 0; changes.length === seen && tries < 20; tries++) {
+		await appendFile(join(photos, name), 'jpeg');
+		await sleep(settleMs * 2);
+	}
+	expect(changes).toHaveLength(seen + 1);
 }

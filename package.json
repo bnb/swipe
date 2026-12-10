@@ -69,7 +69,6 @@
     "vitest": "^5.1.2"
   },
   "dependencies": {
-    "chokidar": "^6.0.0",
     "electron-squirrel-startup": "^1.0.1",
     "evlog": "^2.39.0",
     "exiftool-vendored": "^39.5.0",
