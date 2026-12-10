@@ -27,10 +27,10 @@ const skipped = (path: string) =>
 export class FolderWatch {
 	readonly #root: string;
 	readonly #pairer: Pairer;
-	readonly #post: (changes: ItemChanges) => void;
+	readonly #post: (changes: ItemChanges, heardAt?: number) => void;
 	readonly #watcher: FSWatcher;
-	/** Paths reported since they were last looked at. */
-	#reported = new Set<string>();
+	/** Paths reported since they were last looked at, with when each was first heard of. */
+	#reported = new Map<string, number>();
 	#gathering: ReturnType<typeof setTimeout> | undefined;
 	#started = false;
 	/** One look at a time, so the pairer sees changes in order. */
@@ -43,7 +43,7 @@ export class FolderWatch {
 	constructor(
 		root: string,
 		pairer: Pairer,
-		post: (changes: ItemChanges) => void,
+		post: (changes: ItemChanges, heardAt?: number) => void,
 		failed: (error: Error) => void
 	) {
 		this.#root = root;
@@ -52,7 +52,7 @@ export class FolderWatch {
 		this.#watcher = watch(root, { recursive: true }, (_event, name) => {
 			const path = name?.replaceAll(sep, '/');
 			if (path === undefined || skipped(path)) return;
-			this.#reported.add(path);
+			if (!this.#reported.has(path)) this.#reported.set(path, Date.now());
 			this.#gather();
 		});
 		this.#watcher.on('error', failed);
@@ -69,7 +69,7 @@ export class FolderWatch {
 	 * it knows are done.
 	 */
 	check(paths: string[]): Promise<void> {
-		return this.#queue(() => this.#look(paths, false));
+		return this.#queue(() => this.#look(paths));
 	}
 
 	close(): void {
@@ -81,9 +81,10 @@ export class FolderWatch {
 		if (!this.#started || this.#gathering || this.#reported.size === 0) return;
 		this.#gathering = setTimeout(() => {
 			this.#gathering = undefined;
-			const paths = [...this.#reported];
-			this.#reported = new Set();
-			void this.#queue(() => this.#look(paths, true));
+			const paths = [...this.#reported.keys()];
+			const heardAt = [...this.#reported.values()].reduce((first, at) => Math.min(first, at));
+			this.#reported = new Map();
+			void this.#queue(() => this.#look(paths, heardAt));
 		}, gatherMs);
 	}
 
@@ -92,7 +93,11 @@ export class FolderWatch {
 		return this.#work;
 	}
 
-	async #look(paths: string[], settle: boolean): Promise<void> {
+	/**
+	 * Looks at `paths` and passes on what changed. Reported ones carry `heardAt`, when the first was
+	 * heard of, and new files among them wait to settle; a check has neither.
+	 */
+	async #look(paths: string[], heardAt?: number): Promise<void> {
 		// The folder itself going away isn't news: what was listed stays.
 		if (!(await exists(this.#root))) return;
 		const looked = await Promise.all(paths.map((path) => this.#lookAt(path)));
@@ -106,10 +111,10 @@ export class FolderWatch {
 					gone.push(file);
 		this.#pairer.remove(gone);
 		const fresh = [...found].filter((path) => !this.#pairer.has(path));
-		this.#pairer.add(settle ? await this.#settled(fresh) : fresh);
+		this.#pairer.add(heardAt === undefined ? fresh : await this.#settled(fresh, heardAt));
 		const changes = this.#pairer.changes();
 		if (changes.added.length + changes.removed.length + changes.changed.length > 0)
-			this.#post(changes);
+			this.#post(changes, heardAt);
 	}
 
 	/** What's at one reported path now: a file, a folder's files, or nothing. */
@@ -133,7 +138,7 @@ export class FolderWatch {
 	 * New files whose size and time held for `settleMs`. The rest are still being written, and are
 	 * looked at again shortly.
 	 */
-	async #settled(paths: string[]): Promise<string[]> {
+	async #settled(paths: string[], heardAt: number): Promise<string[]> {
 		if (paths.length === 0) return paths;
 		const sizes = () =>
 			Promise.all(
@@ -148,7 +153,8 @@ export class FolderWatch {
 		await sleep(settleMs);
 		const after = await sizes();
 		const writing = paths.filter((_, index) => after[index] !== before[index]);
-		for (const path of writing) this.#reported.add(path);
+		for (const path of writing)
+			this.#reported.set(path, Math.min(this.#reported.get(path) ?? heardAt, heardAt));
 		this.#gather();
 		return paths.filter((_, index) => after[index] !== undefined && after[index] === before[index]);
 	}

@@ -12,6 +12,8 @@ let base: string;
 let root: string;
 let watch: FolderWatch | undefined;
 let posts: ItemChanges[];
+/** When the watcher first heard of each post's change, if it did. */
+let heard: (number | undefined)[];
 
 beforeEach(async () => {
 	base = await mkdtemp(join(tmpdir(), 'swipe-watch-'));
@@ -20,6 +22,7 @@ beforeEach(async () => {
 	await writeFile(join(root, 'DCIM', 'A.JPG'), 'a');
 	await writeFile(join(root, 'DCIM', 'A.NEF'), 'a');
 	posts = [];
+	heard = [];
 });
 
 afterEach(async () => {
@@ -29,15 +32,17 @@ afterEach(async () => {
 });
 
 describe('FolderWatch', () => {
-	it('should pass on a photo added to the folder', async () => {
+	it('should pass on a photo added to the folder, with when it was heard of', async () => {
 		// Arrange
 		await watching();
 
 		// Act
+		const wrote = Date.now();
 		await writeFile(join(root, 'DCIM', 'B.JPG'), 'b');
 
 		// Assert
 		await vi.waitFor(() => expect(added()).toEqual(['dcim/b']), { timeout: 5000 });
+		expect(heard[0]).toBeGreaterThanOrEqual(wrote);
 	});
 
 	it('should pass on a photo whose file went as changed, and one whose last file went as gone', async () => {
@@ -120,7 +125,7 @@ describe('FolderWatch', () => {
 
 	it('should hold what changes before it starts, and pass it on once started', async () => {
 		// Arrange
-		watch = new FolderWatch(root, await listed(), (changes) => posts.push(changes), fail);
+		watch = new FolderWatch(root, await listed(), record, fail);
 		// Written a few times over: FSEvents starts listening a moment after `fs.watch` returns.
 		for (let write = 0; write < 5; write++) {
 			await appendFile(join(root, 'B.JPG'), 'b');
@@ -139,13 +144,14 @@ describe('FolderWatch', () => {
 
 	it('should look at paths it is asked to check at once', async () => {
 		// Arrange
-		watch = new FolderWatch(root, await listed(), (changes) => posts.push(changes), fail);
+		watch = new FolderWatch(root, await listed(), record, fail);
 		await rename(join(root, 'DCIM', 'A.JPG'), join(root, 'A.JPG'));
 
 		// Act
 		await watch.check(['DCIM/A.JPG', 'A.JPG', 'DCIM/A.xmp']);
 
 		// Assert
+		expect(heard).toEqual([undefined]);
 		expect(posts).toEqual([
 			{
 				added: [{ id: 'a', name: 'A', jpeg: 'A.JPG' }],
@@ -170,6 +176,11 @@ describe('FolderWatch', () => {
 
 // Helpers
 
+function record(changes: ItemChanges, heardAt?: number): void {
+	posts.push(changes);
+	heard.push(heardAt);
+}
+
 async function listed(): Promise<Pairer> {
 	const pairer = new Pairer();
 	pairer.add(await listFiles(root));
@@ -182,7 +193,7 @@ async function listed(): Promise<Pairer> {
  * a moment after `fs.watch` returns.
  */
 async function watching(): Promise<void> {
-	watch = new FolderWatch(root, await listed(), (changes) => posts.push(changes), fail);
+	watch = new FolderWatch(root, await listed(), record, fail);
 	watch.start();
 	for (let tries = 0; added().length === 0 && tries < 20; tries++) {
 		await appendFile(join(root, 'READY.JPG'), 'r');
@@ -190,6 +201,7 @@ async function watching(): Promise<void> {
 	}
 	expect(added()).toEqual(['ready']);
 	posts.length = 0;
+	heard.length = 0;
 }
 
 function fail(error: Error): never {

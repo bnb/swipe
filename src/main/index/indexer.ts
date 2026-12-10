@@ -20,8 +20,8 @@ export type IndexReply =
 	| { id: number; error: { message: string; code?: string } }
 	/** The folder's watcher is running; sent under the id of its listing, as is all that follows. */
 	| { id: number; watching: true }
-	/** The watched folder changed. */
-	| { id: number; changes: ItemChanges }
+	/** The watched folder changed; `heardAt` is when the watcher first heard of it, if it did. */
+	| { id: number; changes: ItemChanges; heardAt?: number }
 	| { id: number; failed: string };
 
 /**
@@ -50,7 +50,7 @@ export function answerer(
 			watch = new FolderWatch(
 				request.root,
 				pairer,
-				(changes) => post({ id, changes }),
+				(changes, heardAt) => post({ id, changes, heardAt }),
 				(error) => post({ id, failed: error.message })
 			);
 			watching = watch;
@@ -80,7 +80,8 @@ export interface IndexProcess extends EventEmitter {
 /** Where a watched folder's news goes. */
 export interface IndexWatch {
 	started(): void;
-	changed(changes: ItemChanges): void;
+	/** `heardAt` is when the watcher first heard of the change, in ms since the epoch. */
+	changed(changes: ItemChanges, heardAt?: number): void;
 	failed(error: Error): void;
 }
 
@@ -106,7 +107,7 @@ export class Indexer {
 			const watch = this.#watch;
 			if (reply.id !== watch?.id) return;
 			if ('watching' in reply) watch.to.started();
-			else if ('changes' in reply) watch.to.changed(reply.changes);
+			else if ('changes' in reply) watch.to.changed(reply.changes, reply.heardAt);
 			else if ('failed' in reply) watch.to.failed(new Error(reply.failed));
 		});
 		child.once('exit', () => {

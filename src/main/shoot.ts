@@ -24,7 +24,7 @@ import type { PreviewCache } from './cache.ts';
 import type { ExifQueue } from './exif.ts';
 import { exportRatings } from './export.ts';
 import { Folder, type FolderDeps } from './folder.ts';
-import type { Indexer } from './index/indexer.ts';
+import type { Indexer, IndexWatch } from './index/indexer.ts';
 import { listFiles } from './index/list.ts';
 import { emit } from './log.ts';
 import { Journal, lastMove, recover, runBatch, undoBatch, type MoveOutcome } from './move.ts';
@@ -106,7 +106,7 @@ export class Shoot {
 			if (!(await stat(absolute)).isDirectory())
 				return { ok: false, path: absolute, reason: 'Not a folder' };
 			// What changes while the folder is listed waits until every part is passed on.
-			const early: ItemChanges[] = [];
+			const early: Parameters<IndexWatch['changed']>[] = [];
 			let listed: Folder | undefined;
 			const asked = process.threadCpuUsage();
 			const parts = this.deps.index.list(absolute, {
@@ -118,7 +118,8 @@ export class Shoot {
 						watch: { action: 'start', root: absolute, mainMs: Math.round(mainMs * 10) / 10 }
 					});
 				},
-				changed: (changes) => (listed ? this.#changed(listed, changes) : early.push(changes)),
+				changed: (changes, heardAt) =>
+					listed ? this.#changed(listed, changes, heardAt) : early.push([changes, heardAt]),
 				failed: (error) => emit({ watch: { root: absolute } }, error)
 			});
 			const first = await parts.next();
@@ -139,7 +140,7 @@ export class Shoot {
 			// Saving waits for the whole listing, so it never holds up the first photo.
 			this.#listing = rest.then(() => {
 				listed = folder;
-				for (const changes of early.splice(0)) this.#changed(folder, changes);
+				for (const [changes, heardAt] of early.splice(0)) this.#changed(folder, changes, heardAt);
 				return this.#listed(folder, snapshot, begin, firstMs);
 			});
 			return { ok: true, folder: snapshot };
@@ -401,13 +402,19 @@ export class Shoot {
 	 * Takes in what the index process saw change in a folder it listed. A move's own changes go out
 	 * with its result instead.
 	 */
-	#changed(folder: Folder, changes: ItemChanges): void {
+	#changed(folder: Folder, changes: ItemChanges, heardAt?: number): void {
 		const root = folder.path;
 		folder.applyChanges(changes);
 		void this.deps.store.setItemCount(root, folder.items.length);
 		const { added, removed, changed } = changes;
 		emit({
-			watch: { root, added: added.length, removed: removed.length, changed: changed.length }
+			watch: {
+				root,
+				added: added.length,
+				removed: removed.length,
+				changed: changed.length,
+				heardAt
+			}
 		});
 		if (!this.#moving) this.deps.onChanged({ path: root, ...changes });
 	}

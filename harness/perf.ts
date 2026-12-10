@@ -16,7 +16,7 @@ import {
 	rm,
 	writeFile
 } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { cpus, loadavg, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { Decision, DecisionRecord } from '../src/shared/types.ts';
@@ -261,30 +261,43 @@ class Probe {
 		return (((await cpuSeconds()) - before) * 1000 * 100) / ms;
 	}
 
-	/** Main thread CPU while the last folder's watcher started, from the app's log. */
-	async watchSetupMs(): Promise<number | undefined> {
+	/**
+	 * The last event in the app's log whose line holds `text`, waiting up to 5 s for it, since the
+	 * log is written a moment after the event.
+	 */
+	async logged<T>(text: string): Promise<(T & { timestamp: string }) | undefined> {
 		const logs = join(this.session.options.userData, 'logs');
 		for (let tries = 0; tries < 50; tries++) {
 			const files = (await readdir(logs).catch(() => [])).filter((file) => file.endsWith('.jsonl'));
 			const lines = (await Promise.all(files.map((file) => readFile(join(logs, file), 'utf8'))))
 				.join('\n')
 				.split('\n')
-				.filter((line) => line.includes('"action":"start"'));
+				.filter((line) => line.includes(text));
 			const last = lines.at(-1);
-			if (last) return (JSON.parse(last) as { watch: { mainMs: number } }).watch.mainMs;
+			if (last) return JSON.parse(last) as T & { timestamp: string };
 			await this.session.page.waitForTimeout(100);
 		}
 		return undefined;
 	}
 
-	/** Clones a photo into the folder and times how long the window takes to count it. */
-	async watchMs(folder: string): Promise<number> {
+	/** Main thread CPU while the last folder's watcher started, from the app's log. */
+	async watchSetupMs(): Promise<number | undefined> {
+		return (await this.logged<{ watch: { mainMs: number } }>('"action":"start"'))?.watch.mainMs;
+	}
+
+	/**
+	 * Clones a photo into the folder and times how long the window takes to count it, and how long
+	 * main took to hear of it. The Mac's idle CPU and load over the same time say whether a slow
+	 * one was the machine.
+	 */
+	async watchMs(folder: string): Promise<WatchTiming> {
 		const dir = join(folder, 'DCIM', '100MSDCF');
 		const [first] = (await readdir(dir)).toSorted();
 		const added = join(dir, `ZZZ99999${first.slice(first.lastIndexOf('.'))}`);
 		const { page } = this.session;
 		const before = await page.evaluate(() => window.swipeHarness!.perf().files);
 		await this.mainLag();
+		const cpuBefore = idleAndTotal();
 		const started = Date.now();
 		await cloneFile(join(dir, first), added);
 		await page.waitForFunction((files) => window.swipeHarness!.perf().files > files, before, {
@@ -292,8 +305,19 @@ class Probe {
 			polling: 10
 		});
 		const ms = Date.now() - started;
+		const after = idleAndTotal();
+		const idlePct =
+			Math.round(((after.idle - cpuBefore.idle) / (after.total - cpuBefore.total)) * 1000) / 10;
+		const event = await this.logged<{ watch: { heardAt?: number } }>('"added":1');
+		const heardAt = event?.watch.heardAt;
 		await rm(added);
-		return ms;
+		return {
+			ms,
+			heardMs: heardAt === undefined ? undefined : heardAt - started,
+			mainMs: event && Date.parse(event.timestamp) - started,
+			idlePct,
+			load: loadavg()[0]
+		};
 	}
 
 	async exportMs(): Promise<number> {
@@ -315,6 +339,31 @@ class Probe {
 	close(): Promise<void> {
 		return this.session.close();
 	}
+}
+
+/**
+ * What the watcher probe saw, in ms from the clone: `heardMs` is when the index process heard of
+ * the file, and `mainMs` when main applied the change, both from main's log.
+ */
+interface WatchTiming {
+	ms: number;
+	heardMs?: number;
+	mainMs?: number;
+	/** The Mac's idle CPU, all cores, from clone to the window counting the file. */
+	idlePct: number;
+	/** One-minute load average when the window counted it. */
+	load: number;
+}
+
+/** Every core's idle and total CPU time so far. */
+function idleAndTotal(): { idle: number; total: number } {
+	const times = cpus().map((cpu) => cpu.times);
+	const sum = (pick: (time: (typeof times)[number]) => number) =>
+		times.reduce((total, time) => total + pick(time), 0);
+	return {
+		idle: sum((time) => time.idle),
+		total: sum((time) => time.user + time.nice + time.sys + time.idle + time.irq)
+	};
 }
 
 /** One run of a layout's card in one mode, filling in the metrics that mode measures. */
@@ -368,7 +417,9 @@ async function measure(
 			into.fastBurstNotReady = fast.notReady;
 			into.fastBurstP95Ms = fast.p95;
 			into.rendererGrowthMB = after.rendererMB - settled.rendererMB;
-			into.watchMs = await probe.watchMs(folder);
+			const watch = await probe.watchMs(folder);
+			run.watch = watch;
+			into.watchMs = watch.ms;
 			into.watchMainLagMs = await probe.mainLag();
 		} else {
 			Object.assign(into, {
