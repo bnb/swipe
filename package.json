@@ -73,6 +73,7 @@
     "evlog": "^2.39.0",
     "exiftool-vendored": "^39.5.0",
     "image-size": "^2.3.0",
+    "p-map": "^7.1.2",
     "write-file-atomic": "^8.0.0"
   }
 }

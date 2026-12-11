@@ -43,6 +43,7 @@ export interface ShootDeps {
 	onItems: (batch: FolderItems) => void;
 	onChanged: (changes: FolderChanges) => void;
 	onMoveProgress: (done: number, total: number) => void;
+	onExportProgress: (done: number, total: number) => void;
 	/** Harness only: a pause after each journal step, so a test can kill the app midway. */
 	moveStepDelayMs?: number;
 }
@@ -271,7 +272,13 @@ export class Shoot {
 		const saved = await this.deps.store.folder(path);
 		// The store's data changes only through its log, so the export works on its own copy.
 		const data = { ...saved, exported: { ...saved.exported } };
-		const result = await exportRatings(this.deps.exiftool, path, folder.items, data);
+		const result = await exportRatings(
+			this.deps.exiftool,
+			path,
+			folder.items,
+			data,
+			this.deps.onExportProgress
+		);
 		await this.deps.store.setExported(path, data.exported);
 		emit({
 			export: { ...result, failed: result.failed.length, ms: Math.round(performance.now() - begin) }

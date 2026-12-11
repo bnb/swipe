@@ -111,6 +111,35 @@ describe('exportRatings', () => {
 		expect(JSON.parse(JSON.stringify(data.exported))).toEqual(JSON.parse('{"__proto__": 4}'));
 	});
 
+	it("should change only the rating of a sidecar that is already there, keeping another app's edits", async () => {
+		// Arrange: a sidecar Lightroom wrote, with a label and a rating of its own.
+		await exiftool.write(join(photos, 'DSC_0001.xmp'), { Rating: 1, Label: 'Red' });
+		const data = folderData({ dsc_0001: 'super', dsc_0002: 'hot' });
+
+		// Act
+		const result = await exportRatings(exiftool, photos, await listItems(photos), data);
+
+		// Assert
+		expect(result).toEqual({ written: 2, cleared: 0, failed: [] });
+		expect(await ratings()).toEqual({ 'DSC_0001.xmp': 5, 'DSC_0002.xmp': 4 });
+		expect((await exiftool.read(join(photos, 'DSC_0001.xmp'))).Label).toBe('Red');
+	});
+
+	it('should report its progress, ending with every sidecar done', async () => {
+		// Arrange
+		const data = folderData({ dsc_0001: 'super', dsc_0002: 'hot', dsc_0003: 'not' });
+		const reports: [number, number][] = [];
+
+		// Act
+		await exportRatings(exiftool, photos, await listItems(photos), data, (done, total) =>
+			reports.push([done, total])
+		);
+
+		// Assert
+		expect(reports.at(-1)).toEqual([3, 3]);
+		expect(reports.length).toBeLessThanOrEqual(3);
+	});
+
 	it('should report sidecars it could not write', async () => {
 		// Arrange
 		const data = folderData({ dsc_0002: 'hot' });
