@@ -197,6 +197,9 @@ importers:
       image-size:
         specifier: ^2.3.0
         version: 2.3.0
+      p-map:
+        specifier: ^7.1.2
+        version: 7.1.2
       write-file-atomic:
         specifier: ^8.0.0
         version: 8.0.0
@@ -2439,6 +2442,10 @@ packages:
         optional: true
       vite-plus:
         optional: true
+
+  p-map@7.1.2:
+    resolution: {integrity: sha512-pwkZBFsy3HUZPeQjWLqYeSxW7tZS+3sCitdRIaEgnib19IJOsZIlNfsKr7yHr9pYpJQTbTkzboRLvngjgjv7ag==}
+    engines: {node: '>=18'}
 
   parse-author@2.0.0:
     resolution: {integrity: sha512-yx5DfvkN8JsHL2xk2Os9oTia467qnvRgey4ahSm2X8epehBLx/gWLcy5KI+Y36ful5DzGbCS6RazqZGgy1gHNw==}
@@ -4761,6 +4768,8 @@ snapshots:
       '@oxlint/binding-win32-arm64-msvc': 1.97.0
       '@oxlint/binding-win32-ia32-msvc': 1.97.0
       '@oxlint/binding-win32-x64-msvc': 1.97.0
+
+  p-map@7.1.2: {}
 
   parse-author@2.0.0:
     dependencies:

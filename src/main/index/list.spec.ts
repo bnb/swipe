@@ -1,4 +1,4 @@
-import { chmod, mkdtemp, rm } from 'node:fs/promises';
+import { chmod, mkdtemp, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -158,6 +158,41 @@ describe('walk', () => {
 
 		// Assert
 		expect(parts).toEqual([['A/1.JPG'], ['B.JPG'], ['C/2.JPG']]);
+	});
+
+	it("should place a folder's own photos by the first of them, not the last", async () => {
+		// Arrange
+		const shoot = join(dir, 'spread-shoot');
+		await writeFixture(shoot, {
+			files: [
+				{ name: 'D.JPG', kind: 'text' },
+				{ name: 'B.JPG', kind: 'text' },
+				{ name: 'A/1.JPG', kind: 'text' },
+				{ name: 'C/2.JPG', kind: 'text' }
+			]
+		});
+
+		// Act
+		const parts = [];
+		for await (const part of walk(shoot)) parts.push(part.toSorted());
+
+		// Assert
+		expect(parts).toEqual([['A/1.JPG'], ['B.JPG', 'D.JPG'], ['C/2.JPG']]);
+	});
+
+	it('should name the symlinked files it lists', async () => {
+		// Arrange
+		const shoot = join(dir, 'linked-shoot');
+		await writeFixture(shoot, { files: [{ name: 'A/1.JPG', kind: 'text' }] });
+		await symlink(join(shoot, 'A/1.JPG'), join(shoot, 'link.JPG'));
+
+		// Act
+		const links: string[] = [];
+		const files = await listFiles(shoot, links);
+
+		// Assert
+		expect(files.toSorted()).toEqual(['A/1.JPG', 'link.JPG']);
+		expect(links).toEqual(['link.JPG']);
 	});
 
 	it('should fail when the folder itself cannot be read', async () => {

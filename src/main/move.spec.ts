@@ -449,6 +449,116 @@ describe('runBatch', () => {
 	});
 });
 
+describe('runBatch groups', () => {
+	it("should keep every source until its group's commits are on disk", async () => {
+		// Arrange: the app dies while linking the third photo; the first two are placed and committed.
+		await files({ 'A.JPG': 'a', 'B.JPG': 'b', 'C.JPG': 'c' });
+		const before = await hashes();
+		const plan = await planFor({ a: 'hot', b: 'hot', c: 'hot' });
+		const journal = await Journal.create(journals, { kind: 'move', root, moves: plan.moves });
+		const reached = Promise.withResolvers<void>();
+		const dies: MoveFs = {
+			link: async (from, to) => {
+				if (from.endsWith('C.JPG')) {
+					reached.resolve();
+					await new Promise(() => undefined);
+				}
+				await link(from, to);
+			},
+			copyFile
+		};
+		void runBatch(journal, { fs: dies });
+		await reached.promise;
+		const sources = await Promise.all(
+			['A.JPG', 'B.JPG'].map((name) => lstat(join(root, name)).then(() => name))
+		);
+
+		// Act
+		const [result] = await recover(journals);
+
+		// Assert
+		expect(sources).toEqual(['A.JPG', 'B.JPG']);
+		expect(result.forward.map((entry) => entry.id)).toEqual(['a', 'b']);
+		expect(result.back.map((entry) => entry.id)).toEqual(['c']);
+		expect((await hashes()).hash).toEqual(
+			renamed(before, { 'A.JPG': 'hot/A.JPG', 'B.JPG': 'hot/B.JPG' }).hash
+		);
+	});
+
+	it('should commit a slow group early, keeping the intent of the photos it left for the next', async () => {
+		// Arrange: each step takes 30 ms, so a 50 ms group holds one photo.
+		await files({ 'A.JPG': 'a', 'B.JPG': 'b', 'C.JPG': 'c' });
+		const plan = await planFor({ a: 'hot', b: 'hot', c: 'hot' });
+		const journal = await Journal.create(journals, { kind: 'move', root, moves: plan.moves });
+
+		// Act
+		const outcome = await runBatch(journal, { stepDelayMs: 30 });
+
+		// Assert
+		const steps = await logged(journal);
+		expect(outcome.moved).toHaveLength(3);
+		expect(steps.filter((step) => 'placing' in step)).toHaveLength(3);
+		expect(steps.findIndex((step) => step.move === 0 && 'done' in step)).toBeLessThan(
+			steps.findIndex((step) => step.move === 1 && 'placed' in step)
+		);
+	});
+
+	it('should hold at most a hundred photos between intent and done', async () => {
+		// Arrange
+		const names = Array.from({ length: 101 }, (_, index) => `P${String(index).padStart(3, '0')}`);
+		await files(Object.fromEntries(names.map((name) => [`${name}.JPG`, name])));
+		const plan = await planFor(
+			Object.fromEntries(names.map((name) => [name.toLowerCase(), 'hot']))
+		);
+		const journal = await Journal.create(journals, { kind: 'move', root, moves: plan.moves });
+
+		// Act
+		const outcome = await runBatch(journal);
+
+		// Assert
+		let open = 0;
+		let most = 0;
+		for (const step of await logged(journal)) {
+			if ('placing' in step) most = Math.max(most, ++open);
+			if ('done' in step) open--;
+		}
+		expect(outcome.moved).toHaveLength(101);
+		expect(most).toBe(100);
+		expect(await listFiles(join(root, 'hot'))).toHaveLength(101);
+	});
+});
+
+describe('Journal', () => {
+	it('should read back a plan of thousands of photos whole', async () => {
+		// Arrange
+		const moves = Array.from({ length: 2001 }, (_, index) => ({
+			id: `p${index}`,
+			newId: `hot/p${index}`,
+			name: `P${index}`,
+			decision: 'hot' as const,
+			files: [{ from: `P${index}.JPG`, to: `hot/P${index}.JPG`, bytes: index, mtimeMs: 1 }]
+		}));
+
+		// Act
+		const created = await Journal.create(journals, { kind: 'move', root, moves });
+		const [loaded] = await Journal.load(journals);
+
+		// Assert
+		expect(loaded.journal.batch).toEqual(created.batch);
+	});
+
+	it('should close a log it never wrote', async () => {
+		// Arrange
+		const journal = await Journal.create(journals, { kind: 'move', root, moves: [] });
+
+		// Act
+		await journal.close();
+
+		// Assert
+		expect(await journal.events()).toEqual([]);
+	});
+});
+
 describe('runBatch confinement', () => {
 	it('should refuse a crafted plan that reaches outside the folder', async () => {
 		// Arrange: a file next to the shoot, and a plan that names it through ...
@@ -517,7 +627,7 @@ describe('runBatch confinement', () => {
 				}
 			]
 		});
-		await journal.write({ move: 0, placed: 0, how: 'copy' });
+		await journal.append({ move: 0, placed: 0, how: 'copy' });
 
 		// Act
 		await recover(journals);
@@ -635,7 +745,7 @@ describe('recover', () => {
 			moves: (await planFor({ dsc_1: 'hot' })).moves
 		});
 		await files({ 'hot/DSC_1.JPG': 'jpeg' });
-		await journal.write({ move: 0, placed: 0, how: 'copy' });
+		await journal.append({ move: 0, placed: 0, how: 'copy' });
 
 		// Act
 		const [result] = await recover(journals);
@@ -656,7 +766,7 @@ describe('recover', () => {
 		});
 		await files({ 'hot/DSC_1.JPG': 'jpeg', 'hot/DSC_1.NEF': 'raw' });
 		await rm(join(root, 'DSC_1.JPG'));
-		await journal.write({ move: 0, commit: true });
+		await journal.append({ move: 0, commit: true });
 
 		// Act
 		const [result] = await recover(journals);
@@ -676,9 +786,9 @@ describe('recover', () => {
 		const journal = await Journal.create(journals, { kind: 'move', root, moves: plan.moves });
 		await files({ 'hot/A.JPG': 'a', 'hot/C.JPG': 'c' });
 		await rm(join(root, 'A.JPG'));
-		await journal.write({ move: 0, commit: true });
-		await journal.write({ move: 0, done: true });
-		await journal.write({ move: 2, placed: 0, how: 'link' });
+		await journal.append({ move: 0, commit: true });
+		await journal.append({ move: 0, done: true });
+		await journal.append({ move: 2, placed: 0, how: 'link' });
 
 		// Act
 		const [result] = await recover(journals);
@@ -782,6 +892,51 @@ describe('recover', () => {
 		expect(await hashes()).toEqual(before);
 	});
 
+	it('should keep a file that took a target name after the intent was logged', async () => {
+		// Arrange: another app wrote hot/DSC_1.JPG between the intent and the link.
+		await files({ 'DSC_1.JPG': 'the real photo' });
+		const journal = await Journal.create(journals, {
+			kind: 'move',
+			root,
+			moves: (await planFor({ dsc_1: 'hot' })).moves
+		});
+		await journal.append({ move: 0, placing: true });
+		await files({ 'hot/DSC_1.JPG': 'something else' });
+
+		// Act
+		await recover(journals);
+
+		// Assert
+		expect(await readFile(join(root, 'DSC_1.JPG'), 'utf8')).toBe('the real photo');
+		expect(await readFile(join(root, 'hot/DSC_1.JPG'), 'utf8')).toBe('something else');
+	});
+
+	it('should remove an empty copy the crash cut off before any bytes landed', async () => {
+		// Arrange: across disks, the app dies right after creating the RAW's copy.
+		await files({ 'DSC_1.JPG': 'jpeg', 'DSC_1.NEF': 'raw' });
+		const before = await hashes();
+		const plan = await planFor({ dsc_1: 'hot' });
+		const journal = await Journal.create(journals, { kind: 'move', root, moves: plan.moves });
+		const cut = Promise.withResolvers<void>();
+		const dies: MoveFs = {
+			link: () => Promise.reject(Object.assign(new Error('cross-device link'), { code: 'EXDEV' })),
+			copyFile: async (from, to, mode) => {
+				if (!from.endsWith('.NEF')) return copyFile(from, to, mode);
+				await writeFile(to, '', { flag: 'wx' });
+				cut.resolve();
+				await new Promise(() => undefined);
+			}
+		};
+		void runBatch(journal, { fs: dies });
+		await cut.promise;
+
+		// Act
+		await recover(journals);
+
+		// Assert
+		expect(await hashes()).toEqual(before);
+	});
+
 	it('should keep a cut-off copy whose source is gone', async () => {
 		// Arrange: the copy was cut off, then the original went before the next start.
 		await files({ 'DSC_1.JPG': 'all of the jpeg' });
@@ -830,7 +985,7 @@ describe('recover', () => {
 			moves: (await planFor({ dsc_1: 'hot' })).moves
 		});
 		await files({ 'hot/DSC_1.JPG': 'the real' });
-		await journal.write({ move: 0, placed: 0, how: 'copy' });
+		await journal.append({ move: 0, placed: 0, how: 'copy' });
 
 		// Act
 		await recover(journals);
@@ -907,6 +1062,11 @@ async function hashes(): Promise<{ hash: Record<string, string>; mtime: Record<s
 		mtime[path] = (await stat(join(root, path))).mtimeMs;
 	}
 	return { hash, mtime };
+}
+
+/** Every step a batch's journal logged, in order. */
+async function logged(journal: Journal): Promise<{ move?: number }[]> {
+	return (await journal.events()) as { move?: number }[];
 }
 
 function renamed(before: Awaited<ReturnType<typeof hashes>>, moves: Record<string, string>) {

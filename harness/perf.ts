@@ -1,7 +1,7 @@
 // pnpm harness perf [photos] [--layout paired,jpeg,raw] [--sources <dir>]
 // Opens card-sized folders in each layout and holds the app to harness/budgets.ts: first paint
 // cold, warm and with 90% decided, decisions at 10/s and 25/s, memory, the watcher, stats,
-// export and the move plan.
+// export, the move plan and the move.
 import { execFileSync } from 'node:child_process';
 import { constants } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -326,14 +326,53 @@ class Probe {
 		return Date.now() - started;
 	}
 
+	/** Plans a move of every decision, and leaves the plan open for `move`. */
 	async movePlanMs(): Promise<number> {
 		const { page } = this.session;
 		const started = Date.now();
 		await page.keyboard.press('Meta+Shift+m');
 		await page.getByRole('button', { name: /^Move \d+ photos?$/ }).waitFor({ timeout: 600_000 });
-		const ms = Date.now() - started;
-		await page.keyboard.press('Escape');
-		return ms;
+		return Date.now() - started;
+	}
+
+	/**
+	 * Confirms the open plan and waits for the result. A move writes every rating first, so
+	 * `exportMs` is that export, and `moveMs` the rest: the move itself, from the app's log.
+	 */
+	async move(): Promise<{
+		moved: number;
+		moveMs: number;
+		exportMs: number;
+		wallMs: number;
+		mainLagMs: number;
+		/** Main's stalls over 16 ms, as [ms from the click, ms of delay], to tell which part stalled. */
+		stalls: [number, number][];
+	}> {
+		const { page } = this.session;
+		await this.mainLag();
+		const started = Date.now();
+		await page.getByRole('button', { name: /^Move \d+ photos?$/ }).click();
+		const result = this.session.moveResult(undefined, 3_600_000).then(() => true);
+		const stalls: [number, number][] = [];
+		let mainLagMs = 0;
+		for (let done = false; !done;) {
+			done = await Promise.race([result, page.waitForTimeout(250).then(() => false)]);
+			const lag = await this.mainLag();
+			mainLagMs = Math.max(mainLagMs, lag);
+			if (lag > 16) stalls.push([Date.now() - started, lag]);
+		}
+		const wallMs = Date.now() - started;
+		const move = await this.logged<{ move: { moved: number; ms: number } }>('"action":"move"');
+		const exported = await this.logged<{ export: { ms: number } }>('"export":{"written"');
+		const exportMs = exported?.export.ms ?? 0;
+		return {
+			moved: move?.move.moved ?? 0,
+			moveMs: (move?.move.ms ?? wallMs) - exportMs,
+			exportMs,
+			wallMs,
+			mainLagMs,
+			stalls
+		};
 	}
 
 	close(): Promise<void> {
@@ -435,6 +474,10 @@ async function measure(
 			into.exportMsPerSidecar = (await probe.exportMs()) / decided;
 			into.exportMainLagMs = await probe.mainLag();
 			into.movePlanMsPerPhoto = (await probe.movePlanMs()) / photos;
+			const move = await probe.move();
+			run.move = move;
+			into.moveMsPerPhoto = move.moveMs / move.moved;
+			into.moveMainLagMs = move.mainLagMs;
 		}
 		await probe.sample();
 	} finally {
