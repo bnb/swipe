@@ -7,6 +7,16 @@ function subscribe<T>(channel: string, listener: (value: T) => void): () => void
 	return () => ipcRenderer.off(channel, handler);
 }
 
+/** A subscription to a long job's progress: how many of how many are done. */
+function progress(channel: string): SwipeApi['onMoveProgress'] {
+	return (listener) => {
+		const handler = (_event: Electron.IpcRendererEvent, done: number, total: number) =>
+			listener(done, total);
+		ipcRenderer.on(channel, handler);
+		return () => ipcRenderer.off(channel, handler);
+	};
+}
+
 // A folder from the command line can arrive before the page has subscribed; hold it until then.
 const openPaths: string[] = [];
 let openPathListener: ((path: string) => void) | undefined;
@@ -46,12 +56,8 @@ const api: SwipeApi = {
 	},
 	onFolderChanged: (listener) => subscribe<FolderChanges>('folder-changed', listener),
 	onFolderItems: (listener) => subscribe<FolderItems>('folder-items', listener),
-	onMoveProgress: (listener) => {
-		const handler = (_event: Electron.IpcRendererEvent, done: number, total: number) =>
-			listener(done, total);
-		ipcRenderer.on('move-progress', handler);
-		return () => ipcRenderer.off('move-progress', handler);
-	},
+	onMoveProgress: progress('move-progress'),
+	onExportProgress: progress('export-progress'),
 	harness: process.argv.includes('--swipe-harness')
 };
 

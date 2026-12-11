@@ -88,6 +88,7 @@ const shoot = new Shoot({
 	onItems: (batch) => window?.webContents.send('folder-items', batch),
 	onChanged: (changes) => window?.webContents.send('folder-changed', changes),
 	onMoveProgress: (done, total) => window?.webContents.send('move-progress', done, total),
+	onExportProgress: (done, total) => window?.webContents.send('export-progress', done, total),
 	moveStepDelayMs: process.env.SWIPE_HARNESS ? Number(process.env.SWIPE_MOVE_STEP_DELAY_MS ?? 0) : 0
 });
 

@@ -103,10 +103,10 @@ export const budgets = {
 	},
 	exportMsPerSidecar: {
 		limit: 30_000 / 45_000,
-		enforce: false,
+		enforce: true,
 		what: 'export, per sidecar (30 s for 45,000)'
 	},
-	exportMainLagMs: { limit: 16, enforce: false, what: 'main event-loop delay during export, max' },
+	exportMainLagMs: { limit: 16, enforce: true, what: 'main event-loop delay during export, max' },
 	previewsBeyondWindow: {
 		limit: 0,
 		enforce: true,

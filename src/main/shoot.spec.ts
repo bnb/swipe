@@ -516,7 +516,8 @@ function make(wrap: Wrap = (listing) => listing): Shoot {
 		},
 		onItems: (part) => parts.push(part),
 		onChanged: (change) => changes.push(change),
-		onMoveProgress: () => undefined
+		onMoveProgress: () => undefined,
+		onExportProgress: () => undefined
 	});
 }
 
