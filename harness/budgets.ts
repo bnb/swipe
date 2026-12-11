@@ -124,8 +124,20 @@ export const budgets = {
 	},
 	movePlanMsPerPhoto: {
 		limit: 2000 / 50_000,
-		enforce: false,
+		enforce: true,
 		what: 'move plan, per photo (2 s for 50,000)'
+	},
+	moveMsPerPhoto: {
+		limit: 120_000 / 45_000,
+		enforce: true,
+		what: 'move of every decision on one volume, after its export, per photo (2 min for 45,000)'
+	},
+	moveMainLagMs: {
+		// Held back by what follows the batch: reading every journal back for undo, relisting 45,000
+		// photos and sending the result to the window, 21 to 119 ms at 50,000. The batch peaks near 17.
+		limit: 16,
+		enforce: false,
+		what: 'main event-loop delay from confirming a move to its result, max'
 	}
 } satisfies Record<string, Budget>;
 

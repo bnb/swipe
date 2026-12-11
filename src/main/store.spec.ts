@@ -285,6 +285,26 @@ describe('Store.rekey', () => {
 		expect(Object.keys(data.decisions)).toEqual(['super/dsc_1']);
 		expect(data.exported).toEqual({ 'super/dsc_1': 5 });
 	});
+
+	it('should re-key a move of thousands a slice per log line, losing none', async () => {
+		// Arrange
+		const store = open();
+		const ids = Array.from({ length: 2500 }, (_, index) => `dsc_${index}`);
+		for (const id of ids) void store.setDecision('/p', id, record('hot'));
+		await store.flush();
+
+		// Act
+		await store.rekey(
+			'/p',
+			ids.map((id) => ({ id, newId: `hot/${id}` }))
+		);
+
+		// Assert
+		const data = await store.folder('/p');
+		const lines = (await readFile(logFile('/p'), 'utf8')).split('\n').filter(Boolean);
+		expect(Object.keys(data.decisions).toSorted()).toEqual(ids.map((id) => `hot/${id}`).toSorted());
+		expect(lines.filter((line) => line.includes('"op":"rekey"'))).toHaveLength(3);
+	});
 });
 
 describe('Store.allFolders', () => {

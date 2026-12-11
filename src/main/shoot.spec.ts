@@ -343,8 +343,8 @@ describe('Shoot.recover', () => {
 				files: [{ from: file, to: `hot/${file}` }]
 			}))
 		});
-		await journal.write({ move: 0, placed: 0, how: 'link' });
-		await journal.write({ move: 1, placed: 0, how: 'link' });
+		await journal.append({ move: 0, placed: 0, how: 'link' });
+		await journal.append({ move: 1, placed: 0, how: 'link' });
 		await Journal.create(journals, { kind: 'move', root: join(base, 'other'), moves: [] });
 
 		// Act
@@ -388,7 +388,7 @@ describe('Shoot.recover', () => {
 		});
 		await writeFixture(join(photos, 'hot'), { files: [] });
 		await link(join(photos, 'DSC_0002.JPG'), join(photos, 'hot/DSC_0002.JPG'));
-		await journal.write({ move: 0, commit: true });
+		await journal.append({ move: 0, commit: true });
 		shoot = make();
 
 		// Act

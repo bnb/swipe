@@ -142,11 +142,10 @@ export class AppSession {
 		await this.page.keyboard.up(name);
 	}
 
-	/** Opens the export dialog, confirms it, and waits for the result toast. */
 	/** Plans a move into decision folders, confirms it, and returns the result's heading. */
 	async move(): Promise<string> {
 		await this.startMove();
-		return this.#moveResult();
+		return this.moveResult();
 	}
 
 	async startMove(): Promise<void> {
@@ -157,12 +156,13 @@ export class AppSession {
 	/** Undoes the last move from the open move dialog, and returns the new result's heading. */
 	async undoMove(): Promise<string> {
 		await this.page.getByRole('button', { name: 'Undo move' }).click();
-		return this.#moveResult(/^Put back/);
+		return this.moveResult(/^Put back/);
 	}
 
-	async #moveResult(heading = /^Moved \d+/): Promise<string> {
+	/** The move result's heading, once it shows. Allow longer than the default for 45,000 photos. */
+	async moveResult(heading = /^Moved \d+/, timeout = 60_000): Promise<string> {
 		const title = this.page.getByRole('heading', { name: heading });
-		await title.waitFor({ timeout: 60_000 });
+		await title.waitFor({ timeout });
 		return (await title.textContent()) ?? '';
 	}
 

@@ -1,8 +1,9 @@
 // Moves photos between folders so that a crash, a full disk or a name clash never loses or
-// overwrites a file. Every move is planned into a journal first, each step is logged and
-// synced before the next one, and sources are only removed once their copies are in place.
+// overwrites a file. Every move is planned into a journal first. Photos move in groups: the
+// intent to move each one is synced before any of its files is placed, and its sources are
+// only removed once its copies are in place and its commit is synced.
 import { createHash, randomUUID } from 'node:crypto';
-import { constants, createReadStream } from 'node:fs';
+import { close, constants, createReadStream, fsync, open as openFile, write } from 'node:fs';
 import {
 	access,
 	copyFile,
@@ -24,6 +25,8 @@ import {
 	utimes
 } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { setImmediate } from 'node:timers/promises';
+import { promisify } from 'node:util';
 import writeFileAtomic from 'write-file-atomic';
 import type { PlannedMove } from '../shared/move-plan.ts';
 import { confined } from './confine.ts';
@@ -41,7 +44,9 @@ export interface MoveBatch {
 }
 
 type JournalEvent =
-	| { move: number; placing: number }
+	// The intent to place a photo's files. Older journals named one file; either way, every file of
+	// the photo not logged as placed may have been cut off.
+	| { move: number; placing: true | number }
 	| { move: number; placed: number; how: 'link' | 'copy' | 'symlink' }
 	| { move: number; commit: true }
 	| { move: number; done: true }
@@ -72,6 +77,13 @@ const defaultFs: MoveFs = { link, copyFile };
  */
 const fatVolumes = new Set([0x4d44, 0x2011bab0]);
 
+// The journal's log is a plain descriptor, not a FileHandle: one a crash test leaves open is
+// just left open, as a killed app's is, where a FileHandle throws once it's collected.
+const openLog = promisify(openFile);
+const writeLog = promisify(write);
+const syncLog = promisify(fsync);
+const closeLog = promisify(close);
+
 const errorCode = (error: unknown) => (error as NodeJS.ErrnoException).code;
 
 /** What the move dialog says for a file that couldn't move. The raw error, paths and all, is logged. */
@@ -92,10 +104,31 @@ const reasons = new Map([
 ]);
 const reasonFor = (error: unknown) => reasons.get(errorCode(error) ?? '') ?? "Couldn't move it";
 
-async function hash(path: string): Promise<string> {
+/** Moves written out per slice of a plan, between which other work gets in. */
+const sliceMoves = 1000;
+
+/** Photos whose steps share one sync, at most. */
+const groupPhotos = 100;
+/** How long a group places photos before it commits them, in ms, so a slow copy commits soon. */
+const groupMs = 50;
+
+/** SHA-256 of a file, or of its first `bytes`. */
+async function hash(path: string, bytes = Infinity): Promise<string> {
 	const digest = createHash('sha256');
-	for await (const chunk of createReadStream(path)) digest.update(chunk as Buffer);
+	if (bytes > 0)
+		for await (const chunk of createReadStream(path, { end: bytes - 1 }))
+			digest.update(chunk as Buffer);
 	return digest.digest('hex');
+}
+
+/** Whether `part` is the start of `whole`, byte for byte, as a copy cut off midway is. */
+async function startOf(part: string, whole: string): Promise<boolean> {
+	const [left, right] = await Promise.all([
+		stat(part).catch(() => undefined),
+		stat(whole).catch(() => undefined)
+	]);
+	if (!left?.isFile() || !right || left.size > right.size) return false;
+	return (await hash(part)) === (await hash(whole, left.size));
 }
 
 /**
@@ -118,6 +151,9 @@ export async function sameFile(a: string, b: string): Promise<boolean> {
 export class Journal {
 	readonly dir: string;
 	readonly batch: MoveBatch;
+	#fd: Promise<number> | undefined;
+	/** Whether a step was appended since the last sync. */
+	#unsynced = false;
 
 	constructor(dir: string, batch: MoveBatch) {
 		this.dir = dir;
@@ -137,7 +173,21 @@ export class Journal {
 			createdAt
 		};
 		const journal = new Journal(dir, full);
-		await writeFileAtomic(join(dir, `${full.id}.json`), JSON.stringify(full), { fsync: true });
+		// A plan of 45,000 photos is megabytes of JSON, so it's written out a slice at a time, letting
+		// other work in between, instead of in one long stringify.
+		const { moves, ...head } = full;
+		const slices: string[] = [];
+		for (let from = 0; from < moves.length; from += sliceMoves) {
+			slices.push(
+				moves
+					.slice(from, from + sliceMoves)
+					.map((move) => JSON.stringify(move))
+					.join(',')
+			);
+			await setImmediate();
+		}
+		const text = `${JSON.stringify(head).slice(0, -1)},"moves":[${slices.join(',')}]}`;
+		await writeFileAtomic(join(dir, `${full.id}.json`), text, { fsync: true });
 		return journal;
 	}
 
@@ -177,30 +227,53 @@ export class Journal {
 			});
 	}
 
-	/** Appends one step and syncs it to disk before returning. */
-	async write(event: JournalEvent): Promise<void> {
-		const handle = await open(this.#log, 'a');
-		try {
-			await handle.appendFile(`${JSON.stringify(event)}\n`);
-			await handle.sync();
-		} finally {
-			await handle.close();
-		}
+	/**
+	 * Appends one step to the log, kept open, without waiting for the disk: `sync` makes every
+	 * step so far durable at once. A crash can lose unsynced steps, never reorder them.
+	 */
+	async append(event: JournalEvent): Promise<void> {
+		this.#fd ??= openLog(this.#log, 'a');
+		await writeLog(await this.#fd, `${JSON.stringify(event)}\n`);
+		this.#unsynced = true;
 	}
+
+	async sync(): Promise<void> {
+		if (!this.#unsynced || !this.#fd) return;
+		this.#unsynced = false;
+		await syncLog(await this.#fd);
+	}
+
+	/** Syncs what's left and closes the log. */
+	async close(): Promise<void> {
+		await this.sync();
+		const fd = this.#fd;
+		this.#fd = undefined;
+		if (fd) await closeLog(await fd);
+	}
+}
+
+/** A photo checked and ready to place, with its intent logged. */
+interface Ready {
+	index: number;
+	move: PlannedMove;
+	/** AppleDouble targets that weren't there when it was checked; one that turns up is replaced. */
+	appleDoubles: Set<string>;
 }
 
 export interface RunOptions {
 	fs?: MoveFs;
 	/** Called after each photo, for progress. */
 	onProgress?: (done: number, total: number) => void;
-	/** Pause after every journal step. The harness uses it to cut a move off midway. */
+	/** Pause after every file placed and every commit. The harness uses it to cut a move off midway. */
 	stepDelayMs?: number;
 }
 
 /**
  * Runs a batch: each photo's files are placed at their targets (a hard link, or a verified copy
  * across volumes), the commit is logged, then the sources go. A target that already exists
- * means the photo stays where it is, whole.
+ * means the photo stays where it is, whole. Photos go in groups, so the journal syncs twice per
+ * group instead of at every step: once for the intents before anything is placed, and once
+ * for the commits before any source goes.
  */
 export async function runBatch(journal: Journal, options: RunOptions = {}): Promise<MoveOutcome> {
 	const { root, moves, id } = journal.batch;
@@ -212,57 +285,62 @@ export async function runBatch(journal: Journal, options: RunOptions = {}): Prom
 	const rootReal = await realpath(root);
 	const links = await linksIn(root);
 
-	for (const [index, move] of moves.entries()) {
-		const skip = async (kind: 'collision' | 'changed' | 'failed', reason: string) => {
-			await journal.write({ move: index, skipped: reason, kind });
-			const list =
-				kind === 'collision'
-					? outcome.collisions
-					: kind === 'changed'
-						? outcome.changed
-						: outcome.failed;
-			list.push({ name: move.name, reason });
-		};
+	const skip = async (
+		index: number,
+		kind: 'collision' | 'changed' | 'failed',
+		reason: string
+	): Promise<void> => {
+		await journal.append({ move: index, skipped: reason, kind });
+		const list =
+			kind === 'collision'
+				? outcome.collisions
+				: kind === 'changed'
+					? outcome.changed
+					: outcome.failed;
+		list.push({ name: moves[index].name, reason });
+	};
+
+	/** Checks a photo can move, and logs the intent to; undefined when it stays. */
+	const check = async (index: number): Promise<Ready | undefined> => {
+		const move = moves[index];
 		const escapes = await outsideFile(rootReal, root, move);
-		if (escapes) {
-			await skip('failed', `${escapes} is outside the folder`);
-			continue;
-		}
+		if (escapes) return void (await skip(index, 'failed', `${escapes} is outside the folder`));
 		const changed = await changedFile(root, move);
-		if (changed) {
-			await skip('changed', changed);
-			continue;
-		}
+		if (changed) return void (await skip(index, 'changed', changed));
 		// On exFAT, macOS writes a photo's AppleDouble file itself as the photo lands. So whether one is
 		// there is settled before anything is placed, and one that turns up after is replaced.
 		const appleDoubles = new Set<string>();
 		for (const file of move.files) {
-			if (basename(file.to).startsWith('._') && !(await lstat(at(file.to)).catch(() => undefined)))
-				appleDoubles.add(file.to);
+			// Sidecars are optional; a photo file that vanished is caught by the check above.
+			if (!(await lstat(at(file.from)).catch(() => undefined))) continue;
+			const there = await lstat(at(file.to)).catch(() => undefined);
+			if (basename(file.to).startsWith('._') && !there) appleDoubles.add(file.to);
+			// Checked before the intent is logged, so recovery knows a target it finds was ours.
+			else if (there) {
+				const reason = `There's already a ${basename(file.to)} in ${dirname(file.to)}`;
+				return void (await skip(index, 'collision', reason));
+			}
 		}
+		await journal.append({ move: index, placing: true });
+		return { index, move, appleDoubles };
+	};
+
+	/** Places a photo's files and logs its commit; false, with everything taken back, if it can't. */
+	const place = async ({ index, move, appleDoubles }: Ready): Promise<boolean> => {
 		const placed: string[] = [];
 		let problem: { kind: 'collision' | 'failed'; reason: string } | undefined;
 		for (const [fileIndex, file] of move.files.entries()) {
-			const exists = await lstat(at(file.from)).catch(() => undefined);
-			// Sidecars are optional; a photo file that vanished is caught by the check above.
-			if (!exists) continue;
+			if (!(await lstat(at(file.from)).catch(() => undefined))) continue;
 			try {
 				// A source its folder won't let go of would leave the photo in two places.
 				await access(dirname(at(file.from)), constants.W_OK);
 				await mkdir(dirname(at(file.to)), { recursive: true });
-				// Checked before the intent is logged, so recovery knows a target it finds was ours.
 				if (appleDoubles.has(file.to)) await rm(at(file.to), { force: true });
-				else if (await lstat(at(file.to)).catch(() => undefined)) {
-					problem = {
-						kind: 'collision',
-						reason: `There's already a ${basename(file.to)} in ${dirname(file.to)}`
-					};
-					break;
-				}
-				await journal.write({ move: index, placing: fileIndex });
-				const how = await place(fs, at(file.from), at(file.to));
+				const how = await placeFile(fs, at(file.from), at(file.to));
 				placed.push(file.to);
-				await journal.write({ move: index, placed: fileIndex, how });
+				// A link placed now is repointed with the old one, if its photo moves in this group.
+				if (how === 'symlink') links.set(at(file.to), await realpath(at(file.to)));
+				await journal.append({ move: index, placed: fileIndex, how });
 				await pause();
 			} catch (error) {
 				emit({ move: { action: 'place', batch: id, from: file.from, to: file.to } }, error);
@@ -276,33 +354,60 @@ export async function runBatch(journal: Journal, options: RunOptions = {}): Prom
 			for (const to of placed) {
 				const file = move.files.find((candidate) => candidate.to === to);
 				if (file && (await sameFile(at(file.from), at(to)))) await unlink(at(to));
+				links.delete(at(to));
 			}
-			await skip(problem.kind, problem.reason);
-			continue;
+			await skip(index, problem.kind, problem.reason);
+			return false;
 		}
-		await journal.write({ move: index, commit: true });
+		await journal.append({ move: index, commit: true });
 		await pause();
-		await repoint(links, root, move);
-		for (const file of move.files) {
-			if (await sameFile(at(file.from), at(file.to))) await unlink(at(file.from));
+		return true;
+	};
+
+	try {
+		let next = 0;
+		// Photos whose intent is synced, waiting to be placed.
+		const ready: Ready[] = [];
+		while (next < moves.length || ready.length > 0) {
+			for (; next < moves.length && ready.length < groupPhotos; next++) {
+				const checked = await check(next);
+				if (checked) ready.push(checked);
+			}
+			await journal.sync();
+			const committed: Ready[] = [];
+			const started = performance.now();
+			for (let tried = 0; ready.length > 0; tried++) {
+				// A group that ran out of time commits what it placed; the rest keep their intent.
+				if (tried > 0 && performance.now() - started >= groupMs) break;
+				const photo = ready.shift()!;
+				if (await place(photo)) committed.push(photo);
+			}
+			// A source goes only once its commit is on disk.
+			await journal.sync();
+			for (const { index, move } of committed) {
+				await repoint(links, root, move);
+				for (const file of move.files) {
+					if (await sameFile(at(file.from), at(file.to))) await unlink(at(file.from));
+				}
+				await journal.append({ move: index, done: true });
+				outcome.moved.push(move);
+				options.onProgress?.(index + 1, moves.length);
+			}
 		}
-		await journal.write({ move: index, done: true });
-		outcome.moved.push(move);
-		options.onProgress?.(index + 1, moves.length);
+		await journal.append({ finished: true });
+	} finally {
+		await journal.close();
 	}
-	await journal.write({ finished: true });
 	return outcome;
 }
 
 /** Every symlinked file in the folder, with the real path of the file it reaches. */
 async function linksIn(root: string): Promise<Map<string, string>> {
+	const found: string[] = [];
+	await listFiles(root, found);
 	const links = new Map<string, string>();
-	for (const file of await listFiles(root)) {
-		const path = join(root, file);
-		if (!(await lstat(path)).isSymbolicLink()) continue;
-		// listFiles only lists a link whose file it could reach.
-		links.set(path, await realpath(path));
-	}
+	// listFiles only lists a link whose file it could reach.
+	for (const file of found) links.set(join(root, file), await realpath(join(root, file)));
 	return links;
 }
 
@@ -312,6 +417,7 @@ async function linksIn(root: string): Promise<Map<string, string>> {
  * batch moves is tracked to its new place, whichever of the two moves first.
  */
 async function repoint(links: Map<string, string>, root: string, move: PlannedMove): Promise<void> {
+	if (links.size === 0) return;
 	for (const file of move.files) {
 		const from = join(root, file.from);
 		const to = join(root, file.to);
@@ -370,7 +476,11 @@ async function changedFile(root: string, move: PlannedMove): Promise<string | un
 }
 
 /** Puts a file at `to` without ever replacing what's there. */
-async function place(fs: MoveFs, from: string, to: string): Promise<'link' | 'copy' | 'symlink'> {
+async function placeFile(
+	fs: MoveFs,
+	from: string,
+	to: string
+): Promise<'link' | 'copy' | 'symlink'> {
 	if ((await lstat(from)).isSymbolicLink()) {
 		// Moving a symlink moves the link, pointing at the same file from its new place. A relative
 		// one stays relative, so it still works when the whole folder moves or mounts elsewhere.
@@ -414,6 +524,24 @@ async function place(fs: MoveFs, from: string, to: string): Promise<'link' | 'co
 	return 'copy';
 }
 
+/** Each photo's steps, by its index in the batch, in one pass over a log of any length. */
+function byMove(events: readonly JournalEvent[]): Map<number, JournalEvent[]> {
+	const steps = new Map<number, JournalEvent[]>();
+	for (const event of events) {
+		if (!('move' in event)) continue;
+		const mine = steps.get(event.move);
+		if (mine) mine.push(event);
+		else steps.set(event.move, [event]);
+	}
+	return steps;
+}
+
+/** The photos of a batch whose move finished. */
+export function finishedMoves(batch: MoveBatch, events: readonly JournalEvent[]): PlannedMove[] {
+	const steps = byMove(events);
+	return batch.moves.filter((_, index) => steps.get(index)?.some((event) => 'done' in event));
+}
+
 /**
  * Finishes or rolls back batches a crash cut off. A photo whose commit was logged moves
  * forward; one that wasn't goes back. Files are only removed when an identical copy remains.
@@ -431,36 +559,40 @@ export async function recover(
 		if (rootReal === undefined) continue;
 		const forward: PlannedMove[] = [];
 		const back: PlannedMove[] = [];
+		const steps = byMove(events);
 		for (const [index, move] of moves.entries()) {
-			const mine = events.filter((event) => 'move' in event && event.move === index);
+			const mine = steps.get(index) ?? [];
 			if (mine.some((event) => 'done' in event || 'skipped' in event)) continue;
 			if (mine.length === 0) continue;
 			const committed = mine.some((event) => 'commit' in event);
+			const intended = mine.some((event) => 'placing' in event);
 			for (const [fileIndex, file] of move.files.entries()) {
 				const [from, to] = committed ? [at(file.from), at(file.to)] : [at(file.to), at(file.from)];
 				const inside = (await confined(rootReal, from)) && (await confined(rootReal, to));
 				const cutOff =
 					!committed &&
-					mine.some((event) => 'placing' in event && event.placing === fileIndex) &&
+					intended &&
 					!mine.some((event) => 'placed' in event && event.placed === fileIndex);
 				if (!inside) continue;
 				if (await sameFile(from, to)) await unlink(from);
-				// A copy the crash cut short is ours (runBatch saw nothing there before logging it), and
-				// its source is still whole.
-				else if (cutOff && (await lstat(at(file.from)).catch(() => undefined)))
+				// A copy the crash cut short is ours: it holds the start of its source, which is still
+				// whole. Anything else there, like a file that took the name after the intent was logged,
+				// stays.
+				else if (cutOff && (await startOf(at(file.to), at(file.from))))
 					await rm(at(file.to), { force: true });
 			}
-			await journal.write(
+			await journal.append(
 				committed
 					? { move: index, done: true }
 					: { move: index, skipped: 'rolled back', kind: 'failed' }
 			);
 			(committed ? forward : back).push(move);
 		}
-		await journal.write({
+		await journal.append({
 			finished: true,
 			recovered: { forward: forward.length, back: back.length }
 		});
+		await journal.close();
 		recovered.push({ batch: journal.batch, forward, back });
 	}
 	return recovered;
@@ -473,9 +605,7 @@ export async function lastMove(
 ): Promise<{ journal: Journal; moved: PlannedMove[] } | undefined> {
 	const batches = await Journal.load(dir);
 	const done = ({ journal, events }: (typeof batches)[number]) =>
-		journal.batch.moves.filter((_, index) =>
-			events.some((event) => 'move' in event && event.move === index && 'done' in event)
-		);
+		finishedMoves(journal.batch, events);
 	// Each photo an undo put back, as `<batch it undid>:<id the photo had before that batch>`. An
 	// undo cut off or blocked partway leaves the rest of its batch to undo again.
 	const putBack = new Set(

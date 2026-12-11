@@ -16,6 +16,8 @@ export const packageExtensions =
 interface Listing {
 	real: string;
 	files: string[];
+	/** The files that are symlinks. */
+	links: string[];
 	/** Subfolders to enter, in natural order. */
 	folders: string[];
 	/** How many subfolders sort before this folder's first photo, which goes out after them. */
@@ -33,6 +35,7 @@ async function readFolder(root: string, rootReal: string, relative: string): Pro
 		return ['', []] as const;
 	});
 	const files: string[] = [];
+	const links: string[] = [];
 	const folders: string[] = [];
 	await Promise.all(
 		entries.map(async (entry) => {
@@ -43,8 +46,10 @@ async function readFolder(root: string, rootReal: string, relative: string): Pro
 			const target = entry.isSymbolicLink()
 				? await stat(join(absolute, entry.name)).catch(() => undefined)
 				: entry;
-			if (target?.isFile()) files.push(child);
-			else if (target?.isDirectory() && !appleDouble && !packageExtensions.test(entry.name)) {
+			if (target?.isFile()) {
+				files.push(child);
+				if (entry.isSymbolicLink()) links.push(child);
+			} else if (target?.isDirectory() && !appleDouble && !packageExtensions.test(entry.name)) {
 				const outside =
 					entry.isSymbolicLink() && !isWithin(rootReal, await realpath(join(absolute, entry.name)));
 				if (!outside) folders.push(child);
@@ -52,13 +57,18 @@ async function readFolder(root: string, rootReal: string, relative: string): Pro
 		})
 	);
 	const sorted = folders.toSorted(naturally);
-	const [first] = files.flatMap((file) => itemId(file) ?? []).toSorted(naturally);
+	// Only the first photo matters here, so one pass finds it, without sorting them all.
+	let first: string | undefined;
+	for (const file of files) {
+		const id = itemId(file);
+		if (id !== undefined && (first === undefined || naturally(id, first) < 0)) first = id;
+	}
 	// Ids are paths, so a subfolder's photos all sort as `folder/...`.
 	const ownAt =
 		first === undefined
 			? sorted.length
 			: sorted.filter((folder) => naturally(`${folder.toLowerCase()}/`, first) < 0).length;
-	return { real, files, folders: sorted, ownAt };
+	return { real, files, links, folders: sorted, ownAt };
 }
 
 /**
@@ -69,9 +79,10 @@ async function readFolder(root: string, rootReal: string, relative: string): Pro
  * files are followed wherever they point, since moving one moves only the link. A symlinked
  * folder is entered only if it resolves inside `root`: anything listed may be moved, and files
  * elsewhere are never the open folder's to move. Hidden files and folders are skipped, except
- * AppleDouble files. Only the root failing to read is an error.
+ * AppleDouble files. Only the root failing to read is an error. The symlinked files listed are
+ * added to `links`, from each folder's entries, with no stat of their own.
  */
-export async function* walk(root: string): AsyncGenerator<string[]> {
+export async function* walk(root: string, links?: string[]): AsyncGenerator<string[]> {
 	const rootReal = await realpath(root);
 	const seen = new Set<string>();
 	// A stack, so it pops in order: folders still to read, and files ready to hand out.
@@ -81,9 +92,10 @@ export async function* walk(root: string): AsyncGenerator<string[]> {
 			yield next;
 			continue;
 		}
-		const { real, files, folders, ownAt } = await next;
+		const { real, files, folders, ownAt, links: found } = await next;
 		if (seen.has(real)) continue;
 		seen.add(real);
+		links?.push(...found);
 		// Every subfolder is read now, and handed out in order. This folder's own files go
 		// between them where its first photo sorts, so the first part holds the first photo.
 		const reads = folders.map((folder) => readFolder(root, rootReal, folder));
@@ -94,9 +106,9 @@ export async function* walk(root: string): AsyncGenerator<string[]> {
 }
 
 /** Every file under `root`; see `walk`. */
-export async function listFiles(root: string): Promise<string[]> {
+export async function listFiles(root: string, links?: string[]): Promise<string[]> {
 	const files: string[] = [];
-	for await (const part of walk(root)) files.push(...part);
+	for await (const part of walk(root, links)) files.push(...part);
 	return files;
 }
 

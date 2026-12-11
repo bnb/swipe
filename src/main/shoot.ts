@@ -4,6 +4,7 @@ import { stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import type { ExifTool } from 'exiftool-vendored';
+import pMap from 'p-map';
 import { planMoves, validFolderName, type MovePlan } from '../shared/move-plan.ts';
 import { own } from '../shared/own.ts';
 import type {
@@ -27,7 +28,15 @@ import { Folder, type FolderDeps } from './folder.ts';
 import type { Indexer, IndexWatch } from './index/indexer.ts';
 import { listFiles } from './index/list.ts';
 import { emit } from './log.ts';
-import { Journal, lastMove, recover, runBatch, undoBatch, type MoveOutcome } from './move.ts';
+import {
+	finishedMoves,
+	Journal,
+	lastMove,
+	recover,
+	runBatch,
+	undoBatch,
+	type MoveOutcome
+} from './move.ts';
 import type { Store } from './store.ts';
 
 export interface ShootDeps {
@@ -47,6 +56,9 @@ export interface ShootDeps {
 	/** Harness only: a pause after each journal step, so a test can kill the app midway. */
 	moveStepDelayMs?: number;
 }
+
+/** Files a move plan stats at once. */
+const statsAtOnce = 64;
 
 const photos = (count: number) => `${count} photo${count === 1 ? '' : 's'}`;
 
@@ -296,14 +308,18 @@ export class Shoot {
 		await this.deps.store.saveSettings({ moveFolders: folders });
 		const data = await this.deps.store.folder(path);
 		const info = new Map<string, { bytes: number; mtimeMs: number }>();
-		for (const file of await listFiles(path)) {
-			try {
-				const found = await stat(join(path, file));
-				info.set(file, { bytes: found.size, mtimeMs: found.mtimeMs });
-			} catch {
-				// Gone since the listing; the move will find it missing and leave its photo be.
-			}
-		}
+		await pMap(
+			await listFiles(path),
+			async (file) => {
+				try {
+					const found = await stat(join(path, file));
+					info.set(file, { bytes: found.size, mtimeMs: found.mtimeMs });
+				} catch {
+					// Gone since the listing; the move will find it missing and leave its photo be.
+				}
+			},
+			{ concurrency: statsAtOnce }
+		);
 		const plan = planMoves(folder.items, data.decisions, folders, (file) => info.get(file));
 		this.#plan = { root: path, plan };
 		const { summary, skipped, inPlace, undecided } = plan;
@@ -394,9 +410,7 @@ export class Shoot {
 	async #replayMoves(root: string): Promise<void> {
 		for (const { journal, events } of await Journal.load(this.deps.journals)) {
 			if (journal.batch.root !== root) continue;
-			const done = journal.batch.moves.filter((_, index) =>
-				events.some((event) => 'move' in event && event.move === index && 'done' in event)
-			);
+			const done = finishedMoves(journal.batch, events);
 			const data = await this.deps.store.folder(root);
 			const pending = done.filter(
 				(move) => own(data.decisions, move.id) && !own(data.decisions, move.newId)

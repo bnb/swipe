@@ -105,6 +105,25 @@ describe('FolderWatch', () => {
 		await vi.waitFor(() => expect(added()).toEqual(['dcim/b']), { timeout: 5000 });
 	});
 
+	it('should not leave behind a photo deleted while it settled', async () => {
+		// Arrange
+		await watching();
+		const file = join(root, 'DCIM', 'B.JPG');
+
+		// Act: the photo comes and goes faster than it can settle, then stays gone.
+		for (let round = 0; round < 6; round++) {
+			await writeFile(file, 'b');
+			await sleep(settleMs / 2);
+			await rm(file);
+			await sleep(settleMs / 2);
+		}
+		await sleep(settleMs * 4);
+
+		// Assert
+		const seen = (ids: string[]) => ids.filter((id) => id === 'dcim/b').length;
+		expect(seen(added())).toBe(seen(removed()));
+	});
+
 	it('should skip hidden files and app libraries, as the listing does', async () => {
 		// Arrange
 		await watching();
