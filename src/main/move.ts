@@ -330,6 +330,7 @@ export async function runBatch(journal: Journal, options: RunOptions = {}): Prom
 
 	const skip = async (
 		index: number,
+		move: PlannedMove,
 		kind: 'collision' | 'changed' | 'failed',
 		reason: string
 	): Promise<void> => {
@@ -340,16 +341,16 @@ export async function runBatch(journal: Journal, options: RunOptions = {}): Prom
 				: kind === 'changed'
 					? outcome.changed
 					: outcome.failed;
-		list.push({ name: moves[index].name, reason });
+		list.push({ name: move.name, reason });
 	};
 
 	/** Checks a photo can move, and logs the intent to; undefined when it stays. */
-	const check = async (index: number): Promise<Ready | undefined> => {
-		const move = moves[index];
+	const check = async (index: number, move: PlannedMove): Promise<Ready | undefined> => {
 		const escapes = await outsideFile(rootReal, root, move);
-		if (escapes) return void (await skip(index, 'failed', `${escapes} is outside the folder`));
+		if (escapes)
+			return void (await skip(index, move, 'failed', `${escapes} is outside the folder`));
 		const changed = await changedFile(root, move);
-		if (changed) return void (await skip(index, 'changed', changed));
+		if (changed) return void (await skip(index, move, 'changed', changed));
 		// On exFAT, macOS writes a photo's AppleDouble file itself as the photo lands. So whether one is
 		// there is settled before anything is placed, and one that turns up after is replaced.
 		const appleDoubles = new Set<string>();
@@ -361,7 +362,7 @@ export async function runBatch(journal: Journal, options: RunOptions = {}): Prom
 			// Checked before the intent is logged, so recovery knows a target it finds was ours.
 			else if (there) {
 				const reason = `There's already a ${basename(file.to)} in ${dirname(file.to)}`;
-				return void (await skip(index, 'collision', reason));
+				return void (await skip(index, move, 'collision', reason));
 			}
 		}
 		await journal.append({ move: index, placing: true });
@@ -399,7 +400,7 @@ export async function runBatch(journal: Journal, options: RunOptions = {}): Prom
 				if (file && (await sameFile(at(file.from), at(to)))) await unlink(at(to));
 				links.delete(at(to));
 			}
-			await skip(index, problem.kind, problem.reason);
+			await skip(index, move, problem.kind, problem.reason);
 			return false;
 		}
 		await journal.append({ move: index, commit: true });
@@ -408,12 +409,13 @@ export async function runBatch(journal: Journal, options: RunOptions = {}): Prom
 	};
 
 	try {
-		let next = 0;
+		const unchecked = moves.entries();
+		let next = unchecked.next();
 		// Photos whose intent is synced, waiting to be placed.
 		const ready: Ready[] = [];
-		while (next < moves.length || ready.length > 0) {
-			for (; next < moves.length && ready.length < groupPhotos; next++) {
-				const checked = await check(next);
+		while (!next.done || ready.length > 0) {
+			for (; !next.done && ready.length < groupPhotos; next = unchecked.next()) {
+				const checked = await check(...next.value);
 				if (checked) ready.push(checked);
 			}
 			await journal.sync();

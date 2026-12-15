@@ -1,3 +1,4 @@
+import { elementAt } from './element-at.ts';
 import type { Decision, DecisionColumns, DecisionRecord, Decisions } from './types.ts';
 
 /** Every decision, at the index `DecisionColumns.decisions` stores for it. */
@@ -27,7 +28,7 @@ export async function toColumns(
 	for (let from = 0; from < ids.length; from += columnSlice) {
 		if (from > 0) await pause();
 		for (let index = from; index < Math.min(ids.length, from + columnSlice); index++) {
-			const record = records[index];
+			const record = elementAt(records, index);
 			columns.decisions[index] = decisionKinds.indexOf(record.decision);
 			columns.at[index] = record.at;
 			columns.ms[index] = record.ms;
@@ -46,8 +47,10 @@ export function fromColumns({
 	at,
 	ms
 }: DecisionColumns): [string, DecisionRecord][] {
-	return ids.map((id, index) => [
-		id,
-		{ decision: decisionKinds[decisions[index]], at: at[index], ms: ms[index], meta: {} }
-	]);
+	return ids.flatMap((id, index): [string, DecisionRecord][] => {
+		const decision = decisionKinds[elementAt(decisions, index)];
+		// toColumns stores a decision it doesn't know (from a garbled file) as 255: leave it out.
+		if (!decision) return [];
+		return [[id, { decision, at: elementAt(at, index), ms: elementAt(ms, index), meta: {} }]];
+	});
 }

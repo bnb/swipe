@@ -1,0 +1,11 @@
+{
+	// The renderer: DOM, no Node.
+	"extends": "./tsconfig.base.json",
+	"compilerOptions": {
+		"lib": ["ES2024", "DOM", "DOM.Iterable"],
+		"types": [],
+		"paths": { "$lib": ["./src/renderer/lib"], "$lib/*": ["./src/renderer/lib/*"] }
+	},
+	"include": ["src/renderer", "src/shared", "src/declarations.d.ts"],
+	"exclude": ["**/*.spec.ts", "**/*.stories.ts"]
+}

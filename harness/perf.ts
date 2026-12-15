@@ -23,6 +23,7 @@ import type { Decision, DecisionRecord } from '../src/shared/types.ts';
 import { PreviewCache } from '../src/main/cache.ts';
 import { listFiles } from '../src/main/index/list.ts';
 import { storeVersion } from '../src/main/store.ts';
+import { elementAt } from '../src/shared/element-at.ts';
 import { pairFiles } from '../src/shared/pairing.ts';
 import { defaultPrefetch } from '../src/shared/prefetch.ts';
 import { cloneFile } from '../test/fixtures/clone.ts';
@@ -75,9 +76,10 @@ async function seed(
 	const decisions: Record<string, DecisionRecord> = {};
 	const counts: Record<Decision, number> = { hot: 0, not: 0, super: 0 };
 	for (const [index, item] of items.slice(from).entries()) {
-		counts[kinds[index % 4]]++;
+		const decision = elementAt(kinds, index % kinds.length);
+		counts[decision]++;
 		decisions[item.id] = {
-			decision: kinds[index % 4],
+			decision,
 			at: 1796000000000 + index * 900,
 			ms: 700,
 			meta
@@ -205,11 +207,11 @@ class Probe {
 		await page.waitForTimeout(1000);
 		const end = await page.evaluate(() => performance.now());
 		const { paints, frames } = await page.evaluate(
-			([from, to]) => ({
+			({ from, to }) => ({
 				paints: window.swipeHarness!.perf().paints.filter((paint) => paint.start >= from),
 				frames: window.swipeHarness!.timings(from, to).frames
 			}),
-			[start, end]
+			{ from: start, to: end }
 		);
 		const times = paints.map((paint) => paint.ms);
 		return {
@@ -293,6 +295,7 @@ class Probe {
 	async watchMs(folder: string): Promise<WatchTiming> {
 		const dir = join(folder, 'DCIM', '100MSDCF');
 		const [first] = (await readdir(dir)).toSorted();
+		if (!first) throw new Error(`${dir} has no photos to clone`);
 		const added = join(dir, `ZZZ99999${first.slice(first.lastIndexOf('.'))}`);
 		const { page } = this.session;
 		const before = await page.evaluate(() => window.swipeHarness!.perf().files);
@@ -316,7 +319,7 @@ class Probe {
 			heardMs: heardAt === undefined ? undefined : heardAt - started,
 			mainMs: event && Date.parse(event.timestamp) - started,
 			idlePct,
-			load: loadavg()[0]
+			load: elementAt(loadavg(), 0)
 		};
 	}
 
@@ -519,11 +522,14 @@ async function indexLoadMs(): Promise<number> {
 		for (let run = 0; run < 5; run++) {
 			const cache = new PreviewCache(dir, 2 * 1024 ** 3);
 			const started = performance.now();
-			await cache.ensure(keys[0], () => Promise.reject(new Error('should be cached')));
+			await cache.ensure(elementAt(keys, 0), () => Promise.reject(new Error('should be cached')));
 			times.push(performance.now() - started);
 			await cache.flush();
 		}
-		return times.toSorted((a, b) => a - b)[2];
+		return elementAt(
+			times.toSorted((a, b) => a - b),
+			2
+		);
 	} finally {
 		await rm(dir, { recursive: true, force: true });
 	}
@@ -610,10 +616,10 @@ export async function perf(argv: string[]): Promise<void> {
 				: 'report'
 	]);
 	const widths = header.map((_, column) =>
-		Math.max(...[header, ...lines].map((line) => line[column].length))
+		Math.max(...[header, ...lines].map((line) => elementAt(line, column).length))
 	);
 	for (const line of [header, ...lines]) {
-		console.log(line.map((cell, column) => cell.padEnd(widths[column])).join('  '));
+		console.log(line.map((cell, column) => cell.padEnd(elementAt(widths, column))).join('  '));
 	}
 	const failed = failures(rows);
 	console.log(

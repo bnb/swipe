@@ -57,6 +57,22 @@ describe('fromColumns', () => {
 			);
 		}
 	);
+
+	it('should leave out a decision it does not know', () => {
+		// Arrange: 255 is what toColumns stores for a decision outside decisionKinds.
+		const columns = {
+			ids: ['dsc_1', 'dsc_2'],
+			decisions: new Uint8Array([2, 255]),
+			at: new Float64Array([10, 20]),
+			ms: new Float64Array([300, 400])
+		};
+
+		// Act
+		const entries = fromColumns(columns);
+
+		// Assert
+		expect(entries).toEqual([['dsc_1', { decision: 'super', at: 10, ms: 300, meta: {} }]]);
+	});
 });
 
 // Helpers

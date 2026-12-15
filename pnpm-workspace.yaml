@@ -5,3 +5,11 @@ allowBuilds:
   esbuild: false
 
 nodeLinker: hoisted
+
+# New versions wait a week before install, so a compromised release is usually pulled first.
+# Electron and Forge are exempt: their releases carry security fixes worth taking at once.
+minimumReleaseAge: 10080
+minimumReleaseAgeExclude:
+  - electron
+  - '@electron/*'
+  - '@electron-forge/*'

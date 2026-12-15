@@ -94,6 +94,7 @@ export class AppSession {
 		// the Dock can become the active one in front of it; Playwright's keys need neither.
 		const { focused, inDock } = await this.app.evaluate(async ({ app, BrowserWindow }) => {
 			const [shown] = BrowserWindow.getAllWindows();
+			if (!shown) throw new Error('the app has no window');
 			while (!shown.isVisible()) await new Promise((resolve) => setTimeout(resolve, 10));
 			return { focused: shown.isFocused(), inDock: app.dock?.isVisible() ?? false };
 		});
@@ -267,8 +268,8 @@ export class AppSession {
 					invariant: 'paint-budget',
 					detail: `${paint.id} took ${paint.ms} ms (budget ${budget} ms)`,
 					timings: await this.page.evaluate(
-						([start, end]) => window.swipeHarness?.timings(start, end),
-						[paint.start, paint.start + paint.ms]
+						({ start, end }) => window.swipeHarness?.timings(start, end),
+						{ start: paint.start, end: paint.start + paint.ms }
 					)
 				});
 			}

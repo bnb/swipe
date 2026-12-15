@@ -133,7 +133,7 @@ describe('pairFiles', () => {
 		const [item] = pairFiles(paths);
 
 		// Assert
-		expect(item.sidecars).toEqual(['DSC_1.NEF.xmp', 'DSC_1.THM', 'DSC_1.xmp']);
+		expect(item?.sidecars).toEqual(['DSC_1.NEF.xmp', 'DSC_1.THM', 'DSC_1.xmp']);
 	});
 
 	it('should give a sidecar to the photo with the longest matching name', () => {
@@ -214,7 +214,7 @@ describe('itemId', () => {
 			const id = itemId(`${folder}${name}`);
 
 			// Assert
-			expect(id).toBe(pairFiles([`${folder}${name}`])[0].id);
+			expect(id).toBe(pairFiles([`${folder}${name}`])[0]?.id);
 		}
 	);
 });
