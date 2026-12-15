@@ -215,5 +215,6 @@ export interface SwipeApi {
 	onFolderChanged(listener: (changes: FolderChanges) => void): () => void;
 	onFolderItems(listener: (batch: FolderItems) => void): () => void;
 	onMoveProgress(listener: (done: number, total: number) => void): () => void;
+	onExportProgress(listener: (done: number, total: number) => void): () => void;
 	harness: boolean;
 }
