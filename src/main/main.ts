@@ -223,6 +223,9 @@ function createWindow() {
 		show: false,
 		backgroundColor: '#0a0a0a',
 		titleBarStyle: 'hiddenInset',
+		// Showing a window puts it on top of every other app's, even without focus. On macOS a
+		// harness window sits at the desktop's level instead, behind all of them.
+		type: harness && process.platform === 'darwin' ? 'desktop' : undefined,
 		webPreferences: {
 			preload: join(__dirname, 'preload.cjs'),
 			// The harness drives a window that may sit behind others; it still needs real frames.
