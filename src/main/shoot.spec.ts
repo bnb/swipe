@@ -8,6 +8,7 @@ import type { FolderChanges, FolderItems, Item, ItemMeta } from '../shared/types
 import { testExifTool } from '../../test/exiftool.ts';
 import { writeFixture } from '../../test/fixtures/generate.ts';
 import { LocalIndexProcess } from '../../test/index-process.ts';
+import { ManualWatch } from '../../test/manual-watch.ts';
 import { PreviewCache } from './cache.ts';
 import { ExifQueue } from './exif.ts';
 import { Indexer } from './index/indexer.ts';
@@ -24,12 +25,15 @@ let changes: FolderChanges[];
 let parts: FolderItems[];
 /** The index process of the shoot made last. */
 let local: LocalIndexProcess | undefined;
+/** What the shoot's watcher hears: each test reports the changes it makes, as FSEvents would. */
+let fsEvents: ManualWatch;
 
 beforeEach(async () => {
 	base = await mkdtemp(join(tmpdir(), 'swipe-shoot-'));
 	photos = join(base, 'photos');
 	changes = [];
 	parts = [];
+	fsEvents = new ManualWatch();
 	await writeFixture(photos, {
 		files: [
 			{ name: 'DSC_0001.JPG', kind: 'jpeg', width: 120, height: 80 },
@@ -259,7 +263,7 @@ describe('Shoot watching', () => {
 		await shoot.idle();
 
 		// Act
-		await addUntilSeen('DSC_0003.JPG');
+		await addPhoto('DSC_0003.JPG');
 
 		// Assert
 		expect(changes).toEqual([
@@ -276,10 +280,11 @@ describe('Shoot watching', () => {
 	it('should stay quiet about files that are not photos', async () => {
 		// Arrange
 		await shoot.open(photos);
-		await addUntilSeen('DSC_0009.JPG');
+		await addPhoto('DSC_0009.JPG');
 
 		// Act
 		await writeFile(join(photos, 'notes.txt'), 'hello');
+		fsEvents.report('notes.txt');
 		await sleep(settleMs * 4);
 
 		// Assert
@@ -298,7 +303,7 @@ describe('Shoot watching', () => {
 
 		// Assert
 		expect(reopened.ok).toBe(true);
-		await addUntilSeen('DSC_0003.JPG');
+		await addPhoto('DSC_0003.JPG');
 	});
 
 	it('should hold changes until the listing they follow is passed on', async () => {
@@ -307,12 +312,10 @@ describe('Shoot watching', () => {
 		const gate = Promise.withResolvers<void>();
 		shoot = make(held(gate.promise));
 		await shoot.open(card);
-		const added = join(card, 'DCIM', '100MSDCF', 'DSC00003.JPG');
-		for (let write = 0; write < 5; write++) {
-			await appendFile(added, 'jpeg');
-			await sleep(settleMs / 2);
-		}
-		await sleep(settleMs * 4);
+		const sent = changesSent();
+		await appendFile(join(card, 'DCIM', '100MSDCF', 'DSC00003.JPG'), 'jpeg');
+		fsEvents.report('DCIM/100MSDCF/DSC00003.JPG');
+		await sent;
 		const beforeListed = changes.length;
 
 		// Act
@@ -500,7 +503,7 @@ describe('Shoot.exportRatings', () => {
 
 /** A shoot listing and watching in this process; `wrap` stands between it and each listing. */
 function make(wrap: Wrap = (listing) => listing): Shoot {
-	const indexer = new Indexer(() => (local = new LocalIndexProcess()));
+	const indexer = new Indexer(() => (local = new LocalIndexProcess({ watch: fsEvents.start })));
 	const store = new Store(join(base, 'data'), () => undefined, 5);
 	return new Shoot({
 		store,
@@ -547,14 +550,28 @@ function held(gate: Promise<void>): Wrap {
 }
 
 /**
- * Writes a photo into the open folder until the window hears of it: FSEvents starts listening a
- * moment after the watch does, and a write before that goes unheard.
+ * Writes a photo into the open folder and reports it. The shoot passes on what the index process
+ * sends in the same turn, so the window has heard of it once the index process has sent it.
  */
-async function addUntilSeen(name: string): Promise<void> {
+async function addPhoto(name: string): Promise<void> {
 	const seen = changes.length;
-	for (let tries = 0; changes.length === seen && tries < 20; tries++) {
-		await appendFile(join(photos, name), 'jpeg');
-		await sleep(settleMs * 2);
-	}
+	const sent = changesSent();
+	await appendFile(join(photos, name), 'jpeg');
+	fsEvents.report(name);
+	await sent;
 	expect(changes).toHaveLength(seen + 1);
+}
+
+/** Settles once the index process sends changes, which the shoot may still be holding. */
+function changesSent(): Promise<void> {
+	const child = local;
+	if (!child) throw new Error('no index process yet: open a folder first');
+	const { promise, resolve } = Promise.withResolvers<void>();
+	const heard = (reply: object) => {
+		if (!('changes' in reply)) return;
+		child.off('message', heard);
+		resolve();
+	};
+	child.on('message', heard);
+	return promise;
 }

@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { ItemChanges } from '../../shared/types.ts';
 import { writeFixture } from '../../../test/fixtures/generate.ts';
 import { LocalIndexProcess } from '../../../test/index-process.ts';
+import { ManualWatch } from '../../../test/manual-watch.ts';
 import { answerer, Indexer, type IndexReply, type IndexWatch } from './indexer.ts';
 
 let dir: string;
@@ -173,7 +174,9 @@ describe('answerer', () => {
 	it('should stop listing a folder once a newer one is asked for', async () => {
 		// Arrange
 		const replies: IndexReply[] = [];
-		const answer = answerer((reply) => replies.push(reply));
+		const answer = answerer((reply) => replies.push(reply), {
+			startWatch: new ManualWatch().start
+		});
 
 		// Act
 		await Promise.all([answer({ id: 1, root: card }), answer({ id: 2, root: card })]);
@@ -188,13 +191,30 @@ describe('answerer', () => {
 	it('should answer a check with nothing watched', async () => {
 		// Arrange
 		const replies: IndexReply[] = [];
-		const answer = answerer((reply) => replies.push(reply));
+		const answer = answerer((reply) => replies.push(reply), {
+			startWatch: new ManualWatch().start
+		});
 
 		// Act
 		await answer({ id: 1, check: ['DSC00001.JPG'] });
 
 		// Assert
 		expect(replies).toEqual([{ id: 1, done: true }]);
+	});
+
+	it('should report its watcher failing for the folder it listed', async () => {
+		// Arrange
+		const replies: IndexReply[] = [];
+		const fsEvents = new ManualWatch();
+		const answer = answerer((reply) => replies.push(reply), { startWatch: fsEvents.start });
+		await answer({ id: 1, root: card });
+
+		// Act
+		fsEvents.fail(new Error('too many files open'));
+
+		// Assert
+		await answer({ id: 2, stop: true });
+		expect(replies.at(-1)).toEqual({ id: 1, failed: 'too many files open' });
 	});
 });
 
