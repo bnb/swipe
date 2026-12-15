@@ -30,7 +30,7 @@ moving is built to never lose a file:
 - nothing is overwritten. a file is hard-linked into place, which fails if the name is taken, and the source goes only after every file of the photo is placed. a taken name leaves that photo where it was, whole, and the result says so.
 - across disks, or on a card without hard links (exFAT, FAT), a file is copied, synced, checked byte for byte with SHA-256, and only then removed.
 - a photo whose files changed size or time since the dry run is left alone.
-- every move is planned into a journal in the app's data folder before anything moves, and each step is synced to it. if the app dies midway, the next start finishes the photos that got past their commit and puts the rest back, then says which.
+- every move is planned into a journal in the app's data folder before anything moves. photos move in groups of up to 100: the journal syncs once with the group's intent before any file is placed, and once with its commits before any original goes. if the app dies midway, the next start finishes the photos that got past their commit and puts the rest back, then says which.
 - undo move puts everything back from the journal. decisions follow the photos both ways, so a reopened folder shows every decision.
 
 ## scripts
@@ -121,4 +121,4 @@ the state's `displayed.drawn` is set by the draw call itself on the canvas that'
 
 `pnpm harness perf [photos]` (2,000 by default) builds a card for each layout, paired, JPEG-only and RAW-only, laid out like `DCIM/100MSDCF` with 1,000 photos per folder. every file is a copy-on-write clone (APFS `clonefile`, a reflink elsewhere, a hard link as the fallback) of 15 generated camera-size pairs, so 50,000 photos take almost no disk. `--sources <dir>` clones a folder of your own JPEG and RAW pairs instead, and `--layout raw,jpeg` picks layouts.
 
-each layout runs cold, warm (RAW layouts, with the cold run's preview cache and the folder moved) and with 90% decided, and measures first paint, the main process's event-loop delay, 200 decisions at 10/s and at 25/s (key to paint, long animation frames, photos not decoded in time), memory, the preview cache, the watcher, stats, export and the move plan. `harness/budgets.ts` sets the limits: an enforced one fails the run, the rest are reported. numbers land in `harness/reports/perf-<time>/perf.json`.
+each layout runs cold, warm (RAW layouts, with the cold run's preview cache and the folder moved) and with 90% decided, and measures first paint, the main process's event-loop delay, 200 decisions at 10/s and at 25/s (key to paint, long animation frames, photos not decoded in time), memory, the preview cache, the watcher, stats, export, the move plan and the move itself. `harness/budgets.ts` sets the limits: an enforced one fails the run, the rest are reported. numbers land in `harness/reports/perf-<time>/perf.json`.

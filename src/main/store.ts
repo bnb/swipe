@@ -82,6 +82,9 @@ interface Pending {
  */
 const reported = () => undefined;
 
+/** Moves re-keyed per log line. */
+const rekeySlice = 1000;
+
 const stamp = () => new Date().toISOString().replace(/[:.]/g, '-');
 
 function apply(data: FolderData, change: Change): void {
@@ -381,9 +384,20 @@ export class Store {
 		loaded.seq = line.seq;
 	}
 
-	/** Re-keys decisions after photos moved, so each keeps its decision under its new id. */
-	rekey(path: string, moves: { id: string; newId: string }[]): Promise<void> {
-		return this.#change(path, { op: 'rekey', moves }).catch(reported);
+	/**
+	 * Re-keys decisions after photos moved, so each keeps its decision under its new id. A big
+	 * move goes a slice at a time, each written at once, so no one line holds main for long. A
+	 * crash between slices is repaired when the folder opens and replays the move's journal.
+	 */
+	async rekey(path: string, moves: { id: string; newId: string }[]): Promise<void> {
+		for (let from = 0; from < moves.length; from += rekeySlice) {
+			const saved = this.#change(path, {
+				op: 'rekey',
+				moves: moves.slice(from, from + rekeySlice)
+			}).catch(reported);
+			await this.#commit(path);
+			await saved;
+		}
 	}
 
 	/** Settles once the decision is on disk, and rejects if it never gets there. */
