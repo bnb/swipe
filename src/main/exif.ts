@@ -220,12 +220,12 @@ function camera(make: string | undefined, model: string | undefined): string | u
  */
 function capturedAt(tags: ReadTags): string | undefined {
 	const value = tags.DateTimeOriginal;
-	const zoneTags: ZoneTags = tags;
+	const zoned: ZoneTags = tags;
 	if (value === undefined) return undefined;
 	// A UTC offset on another capture time is often added by whatever copied the file, so `read`
 	// skips those, and so does this.
 	const zone =
-		extractTzOffsetFromTags(zoneTags)?.zone ??
+		extractTzOffsetFromTags(zoned)?.zone ??
 		CapturedAtTagNames.map((name) => extractZone(tags[name])).find(
 			(found) => found !== undefined && !isUTC(found.tz)
 		)?.zone;
