@@ -6,6 +6,7 @@ import { setImmediate } from 'node:timers/promises';
 import type { ExifTool } from 'exiftool-vendored';
 import pMap from 'p-map';
 import { toColumns } from '../shared/decision-columns.ts';
+import { elementAt } from '../shared/element-at.ts';
 import { planMoves, validFolderName, type MovePlan } from '../shared/move-plan.ts';
 import { own } from '../shared/own.ts';
 import type {
@@ -270,7 +271,9 @@ export class Shoot {
 			if (from > 0) await setImmediate();
 			const slice = ids.slice(from, from + metaSlice);
 			slices.push(
-				slice.map((id, index) => JSON.stringify([id, records[from + index].meta])).join(',')
+				slice
+					.map((id, index) => JSON.stringify([id, elementAt(records, from + index).meta]))
+					.join(',')
 			);
 		}
 		return `[${slices.join(',')}]`;
