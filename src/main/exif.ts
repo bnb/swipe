@@ -248,7 +248,7 @@ function capturedAt(tags: ReadTags): string | undefined {
 		extractTzOffsetFromTags(zoned)?.zone ??
 		tags.zone ??
 		CapturedAtTagNames.map((name) => extractZone(tags[name])).find(
-			(found) => found !== undefined && !isUTC(found.tz)
+			(found) => found !== undefined && !isUTC(found.zone)
 		)?.zone;
 	return ExifDateTime.fromEXIF(value, zone)?.toISOString() ?? value;
 }
