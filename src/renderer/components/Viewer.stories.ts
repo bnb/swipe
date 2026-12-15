@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/svelte-vite';
 import type { Culler } from '$lib/culler.svelte.ts';
 import type { Slot } from '$lib/images.ts';
+import { elementAt } from '../../shared/element-at.ts';
 import type { Item } from '../../shared/types.ts';
 import Viewer from './Viewer.svelte';
 
@@ -27,7 +28,7 @@ const list: Item[] = ['DSC00011', 'DSC00012', 'DSC00013'].map((name) => ({
 const ready = await Promise.all(
 	['#3a5a7a', '#5a3a7a', '#3a7a5a'].map(async (color, index) => ({
 		state: 'ready' as const,
-		bitmap: await photo(list[index].name, color)
+		bitmap: await photo(elementAt(list, index).name, color)
 	}))
 );
 
@@ -41,7 +42,7 @@ function culler(slot: Slot, variant: 'jpeg' | 'raw' = 'jpeg'): Culler {
 		version: 0,
 		cache: {
 			get: (id: string, wanted: string) =>
-				id === list[1].id && wanted === variant
+				id === elementAt(list, 1).id && wanted === variant
 					? slot
 					: ready[list.findIndex((item) => item.id === id)]
 		},
@@ -53,7 +54,7 @@ function culler(slot: Slot, variant: 'jpeg' | 'raw' = 'jpeg'): Culler {
 const meta = {
 	title: 'Screens/Viewer',
 	component: Viewer,
-	args: { culler: culler(ready[1]) }
+	args: { culler: culler(elementAt(ready, 1)) }
 } satisfies Meta<typeof Viewer>;
 
 export default meta;

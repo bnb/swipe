@@ -5,6 +5,8 @@ import { join, resolve } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import type { ExifTool } from 'exiftool-vendored';
 import pMap from 'p-map';
+import { toColumns } from '../shared/decision-columns.ts';
+import { elementAt } from '../shared/element-at.ts';
 import { planMoves, validFolderName, type MovePlan } from '../shared/move-plan.ts';
 import { own } from '../shared/own.ts';
 import type {
@@ -12,7 +14,7 @@ import type {
 	ExportResult,
 	FolderChanges,
 	FolderItems,
-	FolderSnapshot,
+	FolderView,
 	Item,
 	ItemChanges,
 	MoveFolders,
@@ -60,6 +62,12 @@ export interface ShootDeps {
 /** Files a move plan stats at once. */
 const statsAtOnce = 64;
 
+/** Moved photos whose files go to the index process in one check. */
+const checkPhotos = 1000;
+
+/** Decisions whose metadata is turned to JSON between pauses: 2,000 took main 17 to 21 ms. */
+const metaSlice = 1000;
+
 const photos = (count: number) => `${count} photo${count === 1 ? '' : 's'}`;
 
 const reasonFor = (error: unknown) => {
@@ -79,6 +87,8 @@ export class Shoot {
 	#listing: Promise<void> = Promise.resolve();
 	/** Settles once metadata for every decision so far is saved with it. */
 	#describing: Promise<unknown> = Promise.resolve();
+	/** Settles once every change heard of so far is in the open folder's list. */
+	#applying: Promise<void> = Promise.resolve();
 	#notices: Notice[] = [];
 	/** Lets the rest of a listing held for the window's first photo go on. */
 	#release = () => {};
@@ -166,7 +176,7 @@ export class Shoot {
 	/** Saves a folder once it's listed whole. */
 	async #listed(
 		folder: Folder,
-		snapshot: FolderSnapshot,
+		snapshot: FolderView,
 		begin: number,
 		firstMs: number
 	): Promise<void> {
@@ -179,7 +189,7 @@ export class Shoot {
 				action: 'open',
 				items: items.length,
 				pairs: items.filter((item) => item.jpeg && item.raw).length,
-				decided: Object.keys(snapshot.decisions).length,
+				decided: snapshot.decisions.ids.length,
 				setAside: snapshot.setAside,
 				firstMs: Math.round(firstMs),
 				ms: Math.round(performance.now() - begin)
@@ -214,15 +224,16 @@ export class Shoot {
 		return this.folder;
 	}
 
-	async #snapshot(folder: Folder, complete = true): Promise<FolderSnapshot> {
+	async #snapshot(folder: Folder, complete = true): Promise<FolderView> {
 		const data = await this.deps.store.folder(folder.path);
 		const canUndoMove = (await lastMove(this.deps.journals, folder.path)) !== undefined;
+		// The store's own decisions as they are now; they keep changing as decisions come in.
+		const decisions = await toColumns(data.decisions, setImmediate);
 		// Photos are read last, with no wait after, so a change applied after this is passed on.
 		return {
 			path: folder.path,
 			items: folder.items,
-			// A copy: the store keeps changing its own as decisions and moves come in.
-			decisions: { ...data.decisions },
+			decisions,
 			exported: Object.keys(data.exported).length,
 			canUndoMove,
 			setAside: data.setAside !== undefined,
@@ -252,7 +263,20 @@ export class Shoot {
 	 */
 	async decisionMeta(path: string): Promise<string> {
 		const { decisions } = await this.deps.store.folder(this.current(path).path);
-		return JSON.stringify(Object.entries(decisions).map(([id, { meta }]) => [id, meta]));
+		// Taken at once, then written a slice at a time, so 45,000 never hold main in one go.
+		const ids = Object.keys(decisions);
+		const records = Object.values(decisions);
+		const slices: string[] = [];
+		for (let from = 0; from < ids.length; from += metaSlice) {
+			if (from > 0) await setImmediate();
+			const slice = ids.slice(from, from + metaSlice);
+			slices.push(
+				slice
+					.map((id, index) => JSON.stringify([id, elementAt(records, from + index).meta]))
+					.join(',')
+			);
+		}
+		return `[${slices.join(',')}]`;
 	}
 
 	/** Runs one export or move at a time, so quitting can wait for whichever is under way. */
@@ -267,7 +291,7 @@ export class Shoot {
 	 * export or move is running.
 	 */
 	idle(): Promise<unknown> {
-		return Promise.all([this.#listing, this.#describing, this.#work]);
+		return Promise.all([this.#listing, this.#describing, this.#work, this.#applying]);
 	}
 
 	exportRatings(path: string): Promise<ExportResult> {
@@ -377,10 +401,20 @@ export class Shoot {
 		try {
 			const outcome = await batch();
 			await this.deps.store.rekey(path, outcome.moved);
-			// Every file the move touched is looked at now, so its photos are current in the result.
-			await this.deps.index.check(
-				outcome.moved.flatMap(({ files }) => files.flatMap(({ from, to }) => [from, to]))
-			);
+			// Every file the move touched is looked at now, so its photos are current in the result. The
+			// files go a part at a time, so neither listing nor sending them holds main for long.
+			const checks: Promise<void>[] = [];
+			for (let start = 0; start < outcome.moved.length; start += checkPhotos) {
+				const part = outcome.moved.slice(start, start + checkPhotos);
+				checks.push(
+					this.deps.index.check(
+						part.flatMap(({ files }) => files.flatMap(({ from, to }) => [from, to]))
+					)
+				);
+				await setImmediate();
+			}
+			await Promise.all(checks);
+			await this.#applying;
 			const skipped = [...planned, ...outcome.collisions, ...outcome.changed, ...outcome.failed];
 			emit({
 				move: {
@@ -420,12 +454,17 @@ export class Shoot {
 	}
 
 	/**
-	 * Takes in what the index process saw change in a folder it listed. A move's own changes go out
-	 * with its result instead.
+	 * Takes in what the index process saw change in a folder it listed, one change after another,
+	 * since each rebuilds the list the last one left. A move's own changes go out with its result
+	 * instead.
 	 */
 	#changed(folder: Folder, changes: ItemChanges, heardAt?: number): void {
+		this.#applying = this.#applying.then(() => this.#apply(folder, changes, heardAt));
+	}
+
+	async #apply(folder: Folder, changes: ItemChanges, heardAt?: number): Promise<void> {
 		const root = folder.path;
-		folder.applyChanges(changes);
+		await folder.applyChanges(changes);
 		void this.deps.store.setItemCount(root, folder.items.length);
 		const { added, removed, changed } = changes;
 		emit({

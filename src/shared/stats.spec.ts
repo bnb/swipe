@@ -83,7 +83,7 @@ describe('computeStats', () => {
 		const { by } = computeStats(records);
 
 		// Assert
-		expect([by.focalLength[0].key, by.aperture[0].key, by.iso[0].key]).toEqual([
+		expect([by.focalLength[0]?.key, by.aperture[0]?.key, by.iso[0]?.key]).toEqual([
 			'50 mm',
 			'f/1.8',
 			'ISO 400'
@@ -155,7 +155,11 @@ describe('StatsTally', () => {
 			const elsewhere = new StatsTally();
 			const records = (entries: Entry[]) =>
 				entries.map(([choice, meta, ms]) => record(choice, meta, ms));
-			const [keptRecords, removedRecords, otherRecords] = [kept, removed, other].map(records);
+			const [keptRecords, removedRecords, otherRecords] = [
+				records(kept),
+				records(removed),
+				records(other)
+			];
 			for (const one of [...removedRecords, ...keptRecords]) tally.add(one);
 			for (const one of otherRecords) elsewhere.add(one);
 

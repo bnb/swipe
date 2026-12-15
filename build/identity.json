@@ -1,0 +1,21 @@
+{
+	"package": { "name": "swipe", "productName": "swipe" },
+	"packager": {
+		"executableName": "swipe",
+		"appBundleId": "im.bnb.swipe",
+		"appCategoryType": "public.app-category.photography"
+	},
+	"squirrel": {
+		"name": "swipe",
+		"exe": "swipe.exe",
+		"setupExe": "swipe-<version>-win32-x64-setup.exe",
+		"noMsi": true
+	},
+	"linux": {
+		"deb": "swipe",
+		"rpm": "swipe",
+		"appImage": "swipe",
+		"bin": "swipe",
+		"mimeType": ["inode/directory"]
+	}
+}

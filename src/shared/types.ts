@@ -59,10 +59,14 @@ export interface DecisionRecord {
 
 export type Decisions = Record<string, DecisionRecord>;
 
-export interface FolderSnapshot {
+/**
+ * A folder as the window gets it: decisions without metadata, so the first photo shows sooner.
+ * The metadata follows through `decisionMeta`.
+ */
+export interface FolderView {
 	path: string;
 	items: Item[];
-	decisions: Decisions;
+	decisions: DecisionColumns;
 	/** Sidecars written by earlier exports, which a later export may need to reset. */
 	exported: number;
 	/** Whether the last move into decision folders can be undone. */
@@ -107,14 +111,8 @@ export interface DecisionColumns {
 	ms: Float64Array;
 }
 
-/**
- * A folder as the window gets it: decisions without metadata, so the first photo shows sooner.
- * The metadata follows through `decisionMeta`.
- */
-export type FolderView = Omit<FolderSnapshot, 'decisions'> & { decisions: DecisionColumns };
-
-export type OpenResult<Folder = FolderSnapshot> =
-	| { ok: true; folder: Folder }
+export type OpenResult =
+	| { ok: true; folder: FolderView }
 	| { ok: false; path: string; reason: string };
 
 export interface PrefetchSettings {
@@ -149,11 +147,11 @@ export interface MovePreview {
 	undecided: number;
 }
 
-export interface MoveResult<Folder = FolderSnapshot> {
+export interface MoveResult {
 	moved: number;
 	/** Photos left where they were, each with why. */
 	skipped: { name: string; reason: string }[];
-	folder: Folder;
+	folder: FolderView;
 }
 
 /** Something to tell the user once, like a move a crash cut off being finished. */
@@ -188,7 +186,7 @@ export type Filter = 'all' | 'undecided' | Decision;
 /** The bridge the preload script exposes as `window.swipe`. */
 export interface SwipeApi {
 	pickFolder(): Promise<string | undefined>;
-	openFolder(path: string): Promise<OpenResult<FolderView>>;
+	openFolder(path: string): Promise<OpenResult>;
 	/** Says the folder's first photo is on screen, or that it has none, so the rest can be listed. */
 	shown(folder: string): void;
 	/** Metadata of the open folder's decisions, as JSON `[id, meta]` pairs. */
@@ -202,8 +200,8 @@ export interface SwipeApi {
 	decide(folder: string, id: string, record: Omit<DecisionRecord, 'meta'> | null): Promise<void>;
 	exportRatings(folder: string): Promise<ExportResult>;
 	previewMove(folder: string, folders: MoveFolders): Promise<MovePreview>;
-	move(folder: string): Promise<MoveResult<FolderView>>;
-	undoMove(folder: string): Promise<MoveResult<FolderView>>;
+	move(folder: string): Promise<MoveResult>;
+	undoMove(folder: string): Promise<MoveResult>;
 	notices(): Promise<Notice[]>;
 	/** Every folder's records but `except`'s. Reads every decision ever made, so only stats asks. */
 	allRecords(except?: string): Promise<FolderRecords[]>;

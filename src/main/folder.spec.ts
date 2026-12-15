@@ -2,7 +2,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, assert, beforeAll, describe, expect, it } from 'vitest';
 import { writeFixture } from '../../test/fixtures/generate.ts';
 import { testExifTool } from '../../test/exiftool.ts';
 import { PreviewCache } from './cache.ts';
@@ -102,6 +102,31 @@ describe('Folder.addItems', () => {
 });
 
 describe('Folder.applyChanges', () => {
+	it('should take in a change to thousands of photos whole', async () => {
+		// Arrange
+		const name = (index: number) => `P${String(index).padStart(5, '0')}`;
+		const items = Array.from({ length: 5000 }, (_, index) => ({
+			id: name(index).toLowerCase(),
+			name: name(index),
+			jpeg: `${name(index)}.JPG`
+		}));
+		const own = new Folder(photos, items, deps);
+		const moved = items.slice(0, 3000);
+
+		// Act
+		await own.applyChanges({
+			added: moved.map((item) => ({ ...item, id: `hot/${item.id}`, jpeg: `hot/${item.jpeg}` })),
+			removed: moved.map((item) => item.id),
+			changed: []
+		});
+
+		// Assert
+		expect(own.items.map((item) => item.id)).toEqual([
+			...moved.map((item) => `hot/${item.id}`),
+			...items.slice(3000).map((item) => item.id)
+		]);
+	});
+
 	it('should forget what it prepared only for photos whose JPEG or RAW changed', async () => {
 		// Arrange
 		const items = await listItems(photos);
@@ -111,7 +136,7 @@ describe('Folder.applyChanges', () => {
 		const portrait = await own.prepare('portrait');
 
 		// Act
-		own.applyChanges({
+		await own.applyChanges({
 			added: [],
 			removed: [],
 			changed: [
@@ -130,10 +155,11 @@ describe('Folder.applyChanges', () => {
 		const items = await listItems(photos);
 		const own = new Folder(photos, items, deps);
 		const [gone] = items;
+		assert(gone);
 		const came = { id: 'new', name: 'NEW', jpeg: 'NEW.JPG' };
 
 		// Act
-		own.applyChanges({ added: [came], removed: [gone.id, 'never-listed'], changed: [] });
+		await own.applyChanges({ added: [came], removed: [gone.id, 'never-listed'], changed: [] });
 
 		// Assert
 		expect(own.items.map((item) => item.id)).toContain('new');

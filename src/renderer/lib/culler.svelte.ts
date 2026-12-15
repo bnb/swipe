@@ -70,7 +70,7 @@ export class Culler {
 	move = $state.raw<
 		| { step: 'plan'; preview: MovePreview }
 		| { step: 'moving'; done: number; total: number }
-		| { step: 'result'; result: MoveResult<FolderView>; undo: boolean }
+		| { step: 'result'; result: MoveResult; undo: boolean }
 		| undefined
 	>();
 	streak = $state(0);

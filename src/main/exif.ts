@@ -82,7 +82,7 @@ export class ExifQueue {
 	}
 
 	#next(): void {
-		const rank = ({ id, work, order }: Waiting) => [
+		const rank = ({ id, work, order }: Waiting): [number, number, number] => [
 			Number(work === 'meta'),
 			this.#rank.get(id) ?? Infinity,
 			order
@@ -93,13 +93,12 @@ export class ExifQueue {
 			return (x[0] - y[0] || x[1] - y[1] || x[2] - y[2]) < 0;
 		};
 		while (this.#running < this.#slots && this.#waiting.length > 0) {
-			const best = this.#waiting.reduce(
-				(found, waiting, index) => (sooner(waiting, this.#waiting[found]) ? index : found),
-				0
+			const best = this.#waiting.reduce((found, waiting) =>
+				sooner(waiting, found) ? waiting : found
 			);
-			const [chosen] = this.#waiting.splice(best, 1);
+			this.#waiting.splice(this.#waiting.indexOf(best), 1);
 			this.#running++;
-			chosen.start();
+			best.start();
 		}
 	}
 }
