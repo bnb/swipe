@@ -68,10 +68,16 @@ interface Files {
 	raw: string | undefined;
 }
 
-/** Keeps the first file of each kind in name order, so the choice doesn't depend on readdir order. */
+/**
+ * Keeps the first file of each kind in name order, so the choice doesn't depend on readdir order.
+ * Named fields, not `files[kind]`: a computed key makes the access a generic (megamorphic) one.
+ */
 function choose(files: Files, kind: 'jpeg' | 'raw', path: string): void {
-	const current = files[kind];
-	if (current === undefined || naturally(path, current) < 0) files[kind] = path;
+	if (kind === 'jpeg') {
+		if (files.jpeg === undefined || naturally(path, files.jpeg) < 0) files.jpeg = path;
+	} else if (files.raw === undefined || naturally(path, files.raw) < 0) {
+		files.raw = path;
+	}
 }
 
 /**
