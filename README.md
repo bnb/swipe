@@ -1,6 +1,6 @@
 # swipe
 
-cull a shoot fast. open a folder, and press →, ← or ↑ to decide and move on. the next photo is already decoded, so there's nothing to wait for.
+cull a shoot fast. open a folder, and press →, ← or ↑ to decide and move on. the next photo is already loaded, so there's nothing to wait for.
 
 | key            | does                                                                      |
 | -------------- | ------------------------------------------------------------------------- |
@@ -9,7 +9,7 @@ cull a shoot fast. open a folder, and press →, ← or ↑ to decide and move o
 | ↑              | super                                                                     |
 | hold Space     | show the RAW instead of the JPEG                                          |
 | I              | photo info                                                                |
-| Z or Backspace | undo                                                                      |
+| Z or Backspace | undo a decision                                                           |
 | S              | stats                                                                     |
 | Esc            | close stats or info                                                       |
 | ⌘1 to ⌘5       | show all photos, undecided, super, keep, reject                           |
@@ -21,18 +21,18 @@ cull a shoot fast. open a folder, and press →, ← or ↑ to decide and move o
 
 a JPEG and a RAW with the same name (any case) in the same folder are one photo: you see the JPEG, Space shows the RAW's embedded preview, and one decision covers both. RAW-only photos show their preview. supported RAWs: CR2, CR3, NEF, NRW, ARW, RAF, ORF, RW2, PEF, DNG, SRW, 3FR, IIQ, X3F. HEIC is skipped because Chromium can't draw it.
 
-subfolders count too, so a card's `DCIM/100MSDCF` layout just works, and a folder reached twice is read once. symlinked photos are followed (moving one moves only the link, and a relative link stays relative; a link to a photo that moves is pointed at its new place), though one whose file sits outside the opened folder is never shown, and a symlinked folder that leads outside the opened one is never entered, and nothing is ever moved to or from outside it. app libraries (`.lrlibrary`, `.photoslibrary` and the like) are never opened. photos you add or delete in Finder show up or go away without reopening the folder, and a photo still being copied in waits until the copy is done.
+subfolders count too, so a card's `DCIM/100MSDCF` layout just works, and a folder reached twice is read once. symlinked photos work: moving one moves the link, and links to a moved photo are updated. nothing outside the folder you opened is ever shown, entered or moved. app libraries (`.lrlibrary`, `.photoslibrary` and the like) are never opened. photos you add or delete in Finder show up or go away without reopening the folder, and a photo still being copied in waits until the copy is done.
 
 decisions live in the app's data folder. nothing touches your photos until you ask:
 
-- export ratings writes an XMP sidecar next to each decided photo: super is 5 stars, keep 4, reject is Lightroom's reject (-1). a photo that lost its decision since the last export gets its rating cleared to 0. a new sidecar is written directly; one that's already there only gets its rating changed, through exiftool, so edits another app saved in it stay. a toast counts the photos as their ratings are written. Lightroom reads these for RAWs, but ignores sidecars for JPEG-only photos and for DNGs (it reads ratings inside those files instead); Bridge, Capture One and darktable read them all.
+- export ratings writes an XMP sidecar next to each decided photo: super is 5 stars, keep 4, reject is Lightroom's reject (-1). a photo that lost its decision since the last export gets its rating cleared to 0. a sidecar that's already there only gets its rating changed, so edits from another app stay. Lightroom reads these for RAWs, but ignores sidecars for JPEG-only photos and for DNGs (it reads ratings inside those files instead); Bridge, Capture One and darktable read them all.
 - move into folders writes the ratings, then moves each decided photo into `super/`, `hot/` (keep) or `not/` (reject) inside the folder (names are editable in the dialog), keeping its subfolders: `DCIM/100MSDCF/DSC_0001.JPG` goes to `hot/DCIM/100MSDCF/`, so same-named photos from two card folders both move. a photo moves whole: JPEG, RAW, any sidecar sharing its name, like `.xmp` or `.THM`, and the `._` files a Mac leaves on exFAT cards. undecided photos stay. you see counts and sizes before anything moves.
 
 moving is built to never lose a file:
 
 - nothing is overwritten. a file is hard-linked into place, which fails if the name is taken, and the source goes only after every file of the photo is placed. a taken name leaves that photo where it was, whole, and the result says so.
 - across disks, or on a card without hard links (exFAT, FAT), a file is copied, synced, checked byte for byte with SHA-256, and only then removed.
-- a photo whose files changed size or time since that preview is left alone.
+- a photo whose files changed after the move dialog opened is left alone.
 - every move is written down before anything moves. if the app dies midway, the next start finishes or puts back each photo, then says which.
 - undo move puts everything back. decisions follow the photos both ways, so a reopened folder shows every decision.
 
