@@ -1,6 +1,6 @@
 {
 	"$schema": "../scenario.schema.json",
-	"description": "A photo whose name is already taken in its decision folder stays where it is, whole; the rest move.",
+	"description": "A photo whose name is already taken in its decision folder stays where it is, whole; the rest move. An earlier move left a hot folder here, so the move keeps using it.",
 	"fixture": {
 		"files": [
 			{

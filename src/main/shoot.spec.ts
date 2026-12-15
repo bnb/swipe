@@ -216,23 +216,27 @@ describe('Shoot.open', () => {
 });
 
 describe('Shoot.move', () => {
-	it('should preview, move with decisions following, and undo', async () => {
+	it('should preview, move into the default folders with decisions following, and undo', async () => {
 		// Arrange
 		await shoot.open(photos);
 		await shoot.decide(photos, 'dsc_0001', { decision: 'super', at: 1, ms: 1 });
 		await shoot.decide(photos, 'dsc_0002', { decision: 'not', at: 1, ms: 1 });
 
 		// Act
-		const preview = await shoot.previewMove(photos, defaultMoveFolders);
+		const preview = await shoot.previewMove(photos);
 		const moved = await shoot.move(photos);
 		const undone = await shoot.undoMove(photos);
 		await sleep(settleMs * 4);
 
 		// Assert
+		expect(preview.folders).toEqual({ super: 'super', hot: 'keep', not: 'reject' });
 		expect(preview.summary.super.photos).toBe(1);
 		expect(moved.moved).toBe(2);
-		expect(moved.folder.items.map((item) => item.id)).toEqual(['not/dsc_0002', 'super/dsc_0001']);
-		expect(moved.folder.decisions.ids.toSorted()).toEqual(['not/dsc_0002', 'super/dsc_0001']);
+		expect(moved.folder.items.map((item) => item.id)).toEqual([
+			'reject/dsc_0002',
+			'super/dsc_0001'
+		]);
+		expect(moved.folder.decisions.ids.toSorted()).toEqual(['reject/dsc_0002', 'super/dsc_0001']);
 		expect(moved.folder.canUndoMove).toBe(true);
 		expect(undone.moved).toBe(2);
 		expect(undone.folder.decisions.ids.toSorted()).toEqual(['dsc_0001', 'dsc_0002']);
@@ -245,6 +249,40 @@ describe('Shoot.move', () => {
 		]);
 		// The window has every change from the results; none comes twice.
 		expect(changes).toEqual([]);
+	});
+
+	it('should use a folder name someone chose', async () => {
+		// Arrange
+		await shoot.deps.store.saveSettings({
+			moveFolders: { super: 'super', hot: 'picks', not: 'not' }
+		});
+		await shoot.open(photos);
+
+		// Act
+		const preview = await shoot.previewMove(photos);
+
+		// Assert: "not" was the default before the rename, so it gives way to the new one.
+		expect(preview.folders).toEqual({ super: 'super', hot: 'picks', not: 'reject' });
+	});
+
+	it('should keep moving into hot and not where an earlier move used them', async () => {
+		// Arrange
+		await writeFixture(photos, {
+			files: [
+				{ name: 'hot/DSC_0010.JPG', kind: 'jpeg', width: 120, height: 80 },
+				{ name: 'not/DSC_0011.JPG', kind: 'jpeg', width: 120, height: 80 }
+			]
+		});
+		await shoot.open(photos);
+		await shoot.decide(photos, 'dsc_0002', { decision: 'not', at: 1, ms: 1 });
+
+		// Act
+		const preview = await shoot.previewMove(photos);
+		const moved = await shoot.move(photos);
+
+		// Assert
+		expect(preview.folders).toEqual({ super: 'super', hot: 'hot', not: 'not' });
+		expect(moved.folder.items.map((item) => item.id)).toContain('not/dsc_0002');
 	});
 
 	it('should refuse folder names that leave the shoot, and a move nobody previewed', async () => {

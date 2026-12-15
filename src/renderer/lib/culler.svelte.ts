@@ -2,6 +2,7 @@ import { toast } from 'svelte-sonner';
 import { newlyUnlocked, type Achievement, type Metrics } from '../../shared/achievements.ts';
 import { fromColumns } from '../../shared/decision-columns.ts';
 import { moveFailure } from '../../shared/move-errors.ts';
+import { defaultMoveFolders, validFolderName } from '../../shared/move-plan.ts';
 import type { Paint } from '../../shared/harness.ts';
 import { filterItems, resumeCursor, Session } from '../../shared/session.ts';
 import { applyChanges, mergeItems } from '../../shared/pairing.ts';
@@ -16,6 +17,7 @@ import type {
 	FolderView,
 	Item,
 	ItemMeta,
+	MoveFolders,
 	MovePreview,
 	MoveResult,
 	Settings,
@@ -74,6 +76,8 @@ export class Culler {
 		| { step: 'result'; result: MoveResult; undo: boolean }
 		| undefined
 	>();
+	/** The folder names the move dialog shows: main's pick for this folder, then any edits. */
+	moveFolders = $state.raw<MoveFolders>(defaultMoveFolders);
 	streak = $state(0);
 	/** Supers this session, which the view marks with a brief glow. */
 	supers = $state(0);
@@ -443,11 +447,15 @@ export class Culler {
 		return result;
 	}
 
-	/** Plans moving decided photos into their folders and opens the dialog to confirm it. */
-	async previewMove(): Promise<void> {
+	/**
+	 * Plans moving decided photos into their folders and opens the dialog to confirm it. Without
+	 * `folders`, main picks this folder's names.
+	 */
+	async previewMove(folders?: MoveFolders): Promise<void> {
 		const path = this.folderPath;
 		if (!path) return;
-		const preview = await this.api.previewMove(path, this.settings.moveFolders);
+		const preview = await this.api.previewMove(path, folders);
+		this.moveFolders = preview.folders;
 		this.move = { step: 'plan', preview };
 	}
 
@@ -474,9 +482,16 @@ export class Culler {
 		}
 	}
 
-	/** Saves new names for the decision folders. */
+	/**
+	 * Renames one decision folder in the dialog. A name that will do is saved for later moves and
+	 * planned with at once.
+	 */
 	setMoveFolder(decision: Decision, name: string): void {
+		this.moveFolders = { ...this.moveFolders, [decision]: name };
+		if (!validFolderName(name)) return;
 		void this.#saveSettings({ moveFolders: { ...this.settings.moveFolders, [decision]: name } });
+		if (Object.values(this.moveFolders).every(validFolderName))
+			void this.previewMove(this.moveFolders);
 	}
 
 	/**

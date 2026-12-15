@@ -23,10 +23,14 @@ const meta = {
 					not: { photos: 301, bytes: 10_400_000_000 }
 				},
 				skipped: [
-					{ name: 'DSC_0001', reason: 'Another photo with this name is going to hot/DCIM/100MSDCF' }
+					{
+						name: 'DSC_0001',
+						reason: 'Another photo with this name is going to keep/DCIM/100MSDCF'
+					}
 				],
 				inPlace: 0,
-				undecided: 41
+				undecided: 41,
+				folders: defaultMoveFolders
 			}
 		}
 	}
@@ -38,7 +42,7 @@ type Story = StoryObj<typeof meta>;
 export const Plan: Story = {};
 
 export const InvalidName: Story = {
-	args: { folders: { ...defaultMoveFolders, hot: 'hot/picks' } }
+	args: { folders: { ...defaultMoveFolders, hot: 'keep/picks' } }
 };
 
 export const Moving: Story = {
@@ -53,7 +57,7 @@ export const Result: Story = {
 			result: {
 				moved: 397,
 				skipped: [
-					{ name: 'DSC_0412', reason: 'DSC_0412.NEF is already in hot' },
+					{ name: 'DSC_0412', reason: 'DSC_0412.NEF is already in keep' },
 					{ name: 'DSC_0415', reason: 'The disk is full' },
 					{ name: 'DSC_0420', reason: 'DSC_0420.ARW changed. Move again to include it.' }
 				],

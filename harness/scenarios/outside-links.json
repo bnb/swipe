@@ -21,7 +21,7 @@
 				"target": "../outside"
 			},
 			{
-				"name": "hot",
+				"name": "keep",
 				"kind": "symlink",
 				"target": "../outside"
 			},
@@ -77,7 +77,7 @@
 		{
 			"move": true,
 			"expect": {
-				"text": ["Moved 2 photos", "hot/IN_2.JPG is outside the folder"],
+				"text": ["Moved 2 photos", "keep/IN_2.JPG is outside the folder"],
 				"files": {
 					"super/IN_1.JPG": true,
 					"super/linked.JPG": true,

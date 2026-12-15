@@ -7,7 +7,12 @@ import type { ExifTool } from 'exiftool-vendored';
 import pMap from 'p-map';
 import { toColumns } from '../shared/decision-columns.ts';
 import { elementAt } from '../shared/element-at.ts';
-import { planMoves, validFolderName, type MovePlan } from '../shared/move-plan.ts';
+import {
+	planMoves,
+	resolveMoveFolders,
+	validFolderName,
+	type MovePlan
+} from '../shared/move-plan.ts';
 import { moveErrors } from '../shared/move-errors.ts';
 import { own } from '../shared/own.ts';
 import type {
@@ -325,14 +330,18 @@ export class Shoot {
 		return result;
 	}
 
-	/** Plans a move without touching anything, and keeps the plan for `move`. */
-	async previewMove(path: string, folders: MoveFolders): Promise<MovePreview> {
+	/**
+	 * Plans a move without touching anything, and keeps the plan for `move`. Without `folders`, it
+	 * picks this folder's names from the saved ones (see `resolveMoveFolders`).
+	 */
+	async previewMove(path: string, folders?: MoveFolders): Promise<MovePreview> {
 		const folder = this.current(path);
-		const invalid = Object.values(folders).find((name) => !validFolderName(name));
-		if (invalid !== undefined) throw new Error(`"${invalid}" can't be a folder name`);
 		await this.#listing;
+		const names =
+			folders ?? resolveMoveFolders(folder.items, (await this.deps.store.settings()).moveFolders);
+		const invalid = Object.values(names).find((name) => !validFolderName(name));
+		if (invalid !== undefined) throw new Error(`"${invalid}" can't be a folder name`);
 		await this.deps.store.flush();
-		await this.deps.store.saveSettings({ moveFolders: folders });
 		const data = await this.deps.store.folder(path);
 		const info = new Map<string, { bytes: number; mtimeMs: number }>();
 		await pMap(
@@ -347,10 +356,10 @@ export class Shoot {
 			},
 			{ concurrency: statsAtOnce }
 		);
-		const plan = planMoves(folder.items, data.decisions, folders, (file) => info.get(file));
+		const plan = planMoves(folder.items, data.decisions, names, (file) => info.get(file));
 		this.#plan = { root: path, plan };
 		const { summary, skipped, inPlace, undecided } = plan;
-		return { summary, skipped, inPlace, undecided };
+		return { summary, skipped, inPlace, undecided, folders: names };
 	}
 
 	/** Writes the ratings, then moves the photos of the last preview. */

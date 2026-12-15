@@ -233,12 +233,9 @@
 	/>
 	<MoveDialog
 		state={culler.move}
-		folders={culler.settings.moveFolders}
+		folders={culler.moveFolders}
 		canUndo={culler.canUndoMove}
-		onrename={(decision, name) => {
-			culler.setMoveFolder(decision, name);
-			void culler.previewMove();
-		}}
+		onrename={(decision, name) => culler.setMoveFolder(decision, name)}
 		onconfirm={() => void culler.runMove()}
 		onundo={() => void culler.runMove(true)}
 		onclose={() => (culler.move = undefined)}

@@ -1,6 +1,6 @@
 {
 	"$schema": "../scenario.schema.json",
-	"description": "Moving decided photos into super, hot and not with their RAWs and sidecars, decisions following them across a restart, then undoing the move.",
+	"description": "Moving decided photos into super, keep and reject with their RAWs and sidecars, decisions following them across a restart, then undoing the move.",
 	"fixture": {
 		"files": [
 			{
@@ -79,17 +79,17 @@
 					"super/DSC_0001.NEF": true,
 					"super/DSC_0001.THM": true,
 					"super/DSC_0001.xmp": true,
-					"hot/DSC_0002.JPG": true,
-					"hot/DSC_0002.NEF": true,
-					"not/DSC_0003.JPG": true,
-					"not/DSC_0003.NEF": true,
+					"keep/DSC_0002.JPG": true,
+					"keep/DSC_0002.NEF": true,
+					"reject/DSC_0003.JPG": true,
+					"reject/DSC_0003.NEF": true,
 					"DSC_0001.JPG": false,
 					"DSC_0004.JPG": true
 				},
 				"decisions": {
 					"super/dsc_0001": "super",
-					"hot/dsc_0002": "hot",
-					"not/dsc_0003": "not",
+					"keep/dsc_0002": "hot",
+					"reject/dsc_0003": "not",
 					"dsc_0001": null
 				},
 				"decided": 3,
@@ -111,8 +111,8 @@
 				"total": 4,
 				"decisions": {
 					"super/dsc_0001": "super",
-					"hot/dsc_0002": "hot",
-					"not/dsc_0003": "not"
+					"keep/dsc_0002": "hot",
+					"reject/dsc_0003": "not"
 				},
 				"current": "dsc_0004"
 			}
@@ -142,8 +142,8 @@
 					"DSC_0001.NEF": true,
 					"DSC_0001.THM": true,
 					"super/DSC_0001.JPG": false,
-					"hot/DSC_0002.NEF": false,
-					"not/DSC_0003.JPG": false
+					"keep/DSC_0002.NEF": false,
+					"reject/DSC_0003.JPG": false
 				},
 				"decisions": {
 					"dsc_0001": "super",
