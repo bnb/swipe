@@ -221,7 +221,8 @@ async function writeOne(dir: string, file: FixtureFile, index: number, exiftool:
 			})
 		);
 	}
-	if (file.exif) await exiftool.write(path, exifTags(file.exif), ['-overwrite_original']);
+	if (file.exif)
+		await exiftool.write(path, exifTags(file.exif), { writeArgs: ['-overwrite_original'] });
 }
 
 function expandBulk(bulk: FixtureSpec['bulk']): FixtureFile[] {

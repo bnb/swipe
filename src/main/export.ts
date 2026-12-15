@@ -30,7 +30,11 @@ export async function exportRatings(
 		jobs.map(async ({ item, rating }) => {
 			const name = sidecarName(item);
 			try {
-				await exiftool.write(join(folder, name), { Rating: rating }, ['-overwrite_original']);
+				await exiftool.write(
+					join(folder, name),
+					{ Rating: rating },
+					{ writeArgs: ['-overwrite_original'] }
+				);
 			} catch (error) {
 				result.failed.push({
 					name,
