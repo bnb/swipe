@@ -2,7 +2,7 @@
 // loop that answers the window. Both ends of the conversation live here: `answerer` in the
 // process, `Indexer` in main.
 import { on, type EventEmitter } from 'node:events';
-import { Pairer } from '../../shared/pairing.ts';
+import { inParts, Pairer } from '../../shared/pairing.ts';
 import type { Item, ItemChanges } from '../../shared/types.ts';
 import { walk } from './list.ts';
 import { FolderWatch, type WatchSeams } from './watch.ts';
@@ -23,6 +23,12 @@ export type IndexReply =
 	/** The watched folder changed; `heardAt` is when the watcher first heard of it, if it did. */
 	| { id: number; changes: ItemChanges; heardAt?: number }
 	| { id: number; failed: string };
+
+/**
+ * Photos per list in one message of changes: main takes each message in at once, and a move of
+ * 45,000 changes all of them.
+ */
+const changesPart = 2000;
 
 /**
  * The process side: lists each requested folder, posting one reply per part, then watches it.
@@ -51,7 +57,9 @@ export function answerer(
 			watch = new FolderWatch(
 				request.root,
 				pairer,
-				(changes, heardAt) => post({ id, changes, heardAt }),
+				(changes, heardAt) => {
+					for (const part of inParts(changes, changesPart)) post({ id, changes: part, heardAt });
+				},
 				(error) => post({ id, failed: error.message }),
 				seams
 			);
