@@ -27,7 +27,7 @@
 		{
 			"killDuringMove": 21,
 			"expect": {
-				"text": ["A move was cut off"]
+				"text": ["swipe quit during a move."]
 			}
 		},
 		{

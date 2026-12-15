@@ -86,11 +86,11 @@
 				"text": ["Moved 3 photos"],
 				"notText": ["Another photo"],
 				"files": {
-					"hot/DCIM/100MSDCF/DSC_0001.JPG": true,
-					"hot/DCIM/100MSDCF/DSC_0001.ARW": true,
-					"hot/DCIM/101MSDCF/DSC_0001.JPG": true,
-					"not/linked.JPG": true,
-					"hot/DSC_0001.JPG": false
+					"keep/DCIM/100MSDCF/DSC_0001.JPG": true,
+					"keep/DCIM/100MSDCF/DSC_0001.ARW": true,
+					"keep/DCIM/101MSDCF/DSC_0001.JPG": true,
+					"reject/linked.JPG": true,
+					"keep/DSC_0001.JPG": false
 				}
 			}
 		},

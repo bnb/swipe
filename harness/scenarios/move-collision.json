@@ -1,6 +1,6 @@
 {
 	"$schema": "../scenario.schema.json",
-	"description": "A photo whose name is already taken in its decision folder stays where it is, whole; the rest move.",
+	"description": "A photo whose name is already taken in its decision folder stays where it is, whole; the rest move. An earlier move left a hot folder here, so the move keeps using it.",
 	"fixture": {
 		"files": [
 			{
@@ -57,7 +57,7 @@
 		{
 			"move": true,
 			"expect": {
-				"text": ["Moved 1 photo", "There's already a DSC_0002.NEF in hot"],
+				"text": ["Moved 1 photo", "DSC_0002.NEF is already in hot"],
 				"files": {
 					"hot/DSC_0001.JPG": true,
 					"DSC_0002.JPG": true,

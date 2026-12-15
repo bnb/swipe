@@ -133,7 +133,7 @@
 		{:else if slot.state === 'missing'}
 			<p class="text-sm text-neutral-300">No preview in {file}</p>
 		{:else}
-			<p class="text-sm text-neutral-300">Can't show {file}</p>
+			<p class="text-sm text-neutral-300">Can't read {file}. The file may be damaged.</p>
 		{/if}
 	</div>
 {/if}

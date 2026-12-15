@@ -18,7 +18,7 @@
 	const showHint = $derived(culler.settings?.hintSeen === false);
 	const counters = $derived(
 		[
-			culler.streak > 1 && `${culler.streak} in a row`,
+			culler.streak > 1 && `${culler.streak} without an undo`,
 			culler.pace > 0 && `${Math.round(culler.pace)}/min`,
 			`${position} of ${total}`
 		]
@@ -71,11 +71,17 @@
 	</p>
 {/if}
 
+<!-- Screen readers misread a bare arrow, so they get its name instead. -->
+{#snippet arrow(glyph: string, name: string)}
+	<span aria-hidden="true">{glyph}</span><span class="sr-only">{name}</span>
+{/snippet}
+
 {#if showHint}
 	<p
 		class="absolute bottom-6 left-1/2 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-xs tracking-wide whitespace-nowrap text-neutral-300"
 	>
-		→ hot &nbsp; ← not &nbsp; ↑ super &nbsp; hold space for RAW &nbsp; i info &nbsp; z undo
+		{@render arrow('→', 'Right arrow')} keep · {@render arrow('←', 'Left arrow')} reject ·
+		{@render arrow('↑', 'Up arrow')} super · hold Space for RAW · I info · Z undo
 	</p>
 {/if}
 
@@ -90,7 +96,7 @@
 <div
 	class="absolute inset-x-0 bottom-0 h-0.5 bg-white/5"
 	role="progressbar"
-	aria-label="Decided"
+	aria-label="Photos decided"
 	aria-valuemin={0}
 	aria-valuemax={culler.list.length}
 	aria-valuenow={decided}
