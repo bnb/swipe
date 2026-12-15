@@ -25,6 +25,7 @@ import {
 	utimes
 } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
 import { setImmediate } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import writeFileAtomic from 'write-file-atomic';
@@ -104,8 +105,8 @@ const reasons = new Map([
 ]);
 const reasonFor = (error: unknown) => reasons.get(errorCode(error) ?? '') ?? "Couldn't move it";
 
-/** Moves written out per slice of a plan, between which other work gets in. */
-const sliceMoves = 1000;
+/** Lines of a plan or log written or read per slice, between which other work gets in. */
+const sliceLines = 1000;
 
 /** Photos whose steps share one sync, at most. */
 const groupPhotos = 100;
@@ -147,7 +148,43 @@ export async function sameFile(a: string, b: string): Promise<boolean> {
 	return (await hash(a)) === (await hash(b));
 }
 
-/** The journal of one batch: its plan as JSON, and an append-only log of synced steps. */
+/**
+ * Each line of a file, with `pause` after every slice of lines, so parsing a big journal never
+ * holds the event loop for long. Pausing per chunk read isn't enough: readline hands over every
+ * line of a buffered chunk before anything else runs.
+ */
+async function* lines(path: string, pause: () => Promise<unknown>): AsyncGenerator<string> {
+	let count = 0;
+	for await (const line of createInterface({
+		input: createReadStream(path),
+		crlfDelay: Infinity
+	})) {
+		yield line;
+		if (++count % sliceLines === 0) await pause();
+	}
+}
+
+/**
+ * A batch's plan from its file: the batch on the first line, then one move per line. Journals from
+ * before plans were written a line at a time are one JSON object. Anything else isn't a plan.
+ */
+async function readPlan(
+	path: string,
+	pause: () => Promise<unknown>
+): Promise<MoveBatch | undefined> {
+	if (path.endsWith('.json')) return JSON.parse(await readFile(path, 'utf8')) as MoveBatch;
+	if (!path.endsWith('.plan')) return undefined;
+	let head: Omit<MoveBatch, 'moves'> | undefined;
+	const moves: PlannedMove[] = [];
+	for await (const line of lines(path, pause)) {
+		if (head) moves.push(JSON.parse(line) as PlannedMove);
+		else head = JSON.parse(line) as Omit<MoveBatch, 'moves'>;
+	}
+	if (!head) throw new Error(`${basename(path)} is empty`);
+	return { ...head, moves };
+}
+
+/** The journal of one batch: its plan, and an append-only log of synced steps. */
 export class Journal {
 	readonly dir: string;
 	readonly batch: MoveBatch;
@@ -173,58 +210,64 @@ export class Journal {
 			createdAt
 		};
 		const journal = new Journal(dir, full);
-		// A plan of 45,000 photos is megabytes of JSON, so it's written out a slice at a time, letting
-		// other work in between, instead of in one long stringify.
+		// A plan of 45,000 photos is megabytes of JSON, so it's written a move per line, a slice at a
+		// time with other work let in between, and read back the same way.
 		const { moves, ...head } = full;
-		const slices: string[] = [];
-		for (let from = 0; from < moves.length; from += sliceMoves) {
+		const slices = [JSON.stringify(head)];
+		for (let from = 0; from < moves.length; from += sliceLines) {
 			slices.push(
 				moves
-					.slice(from, from + sliceMoves)
+					.slice(from, from + sliceLines)
 					.map((move) => JSON.stringify(move))
-					.join(',')
+					.join('\n')
 			);
 			await setImmediate();
 		}
-		const text = `${JSON.stringify(head).slice(0, -1)},"moves":[${slices.join(',')}]}`;
-		await writeFileAtomic(join(dir, `${full.id}.json`), text, { fsync: true });
+		await writeFileAtomic(join(dir, `${full.id}.plan`), `${slices.join('\n')}\n`, {
+			fsync: true
+		});
 		return journal;
 	}
 
-	static async load(dir: string): Promise<{ journal: Journal; events: JournalEvent[] }[]> {
+	/** Every journal in `dir`, with `pause` between slices of lines read. */
+	static async load(
+		dir: string,
+		pause: () => Promise<unknown> = setImmediate
+	): Promise<{ journal: Journal; events: JournalEvent[] }[]> {
 		const files = await readdir(dir).catch(() => []);
 		const loaded = await Promise.all(
-			files
-				.filter((file) => file.endsWith('.json'))
-				.map(async (file) => {
-					let batch: MoveBatch;
-					try {
-						batch = JSON.parse(await readFile(join(dir, file), 'utf8')) as MoveBatch;
-					} catch (error) {
-						// One unreadable plan must not stop recovery, undo and every folder from opening.
-						emit({ move: { action: 'load', journal: file } }, error);
-						return [];
-					}
-					const journal = new Journal(dir, batch);
-					return [{ journal, events: await journal.events() }];
-				})
+			files.map(async (file) => {
+				let batch: MoveBatch | undefined;
+				try {
+					batch = await readPlan(join(dir, file), pause);
+				} catch (error) {
+					// One unreadable plan must not stop recovery, undo and every folder from opening.
+					emit({ move: { action: 'load', journal: file } }, error);
+				}
+				if (!batch) return [];
+				const journal = new Journal(dir, batch);
+				return [{ journal, events: await journal.events(pause) }];
+			})
 		);
 		return loaded.flat().toSorted((a, b) => a.journal.batch.id.localeCompare(b.journal.batch.id));
 	}
 
-	async events(): Promise<JournalEvent[]> {
-		const text = await readFile(this.#log, 'utf8').catch(() => '');
-		// A crash can cut the last line short; everything before it was synced whole.
-		return text
-			.split('\n')
-			.filter(Boolean)
-			.flatMap((line) => {
+	async events(pause: () => Promise<unknown> = setImmediate): Promise<JournalEvent[]> {
+		const events: JournalEvent[] = [];
+		try {
+			for await (const line of lines(this.#log, pause)) {
+				// A crash can cut the last line short; everything before it was synced whole.
 				try {
-					return [JSON.parse(line) as JournalEvent];
+					events.push(JSON.parse(line) as JournalEvent);
 				} catch {
-					return [];
+					// The torn line.
 				}
-			});
+			}
+		} catch {
+			// No log yet: nothing was logged.
+			return [];
+		}
+		return events;
 	}
 
 	/**
@@ -536,10 +579,14 @@ function byMove(events: readonly JournalEvent[]): Map<number, JournalEvent[]> {
 	return steps;
 }
 
-/** The photos of a batch whose move finished. */
+/**
+ * The photos of a batch whose move finished. Only the done steps are kept, in a flag per photo,
+ * since this runs on main right after a move of 45,000.
+ */
 export function finishedMoves(batch: MoveBatch, events: readonly JournalEvent[]): PlannedMove[] {
-	const steps = byMove(events);
-	return batch.moves.filter((_, index) => steps.get(index)?.some((event) => 'done' in event));
+	const done = new Uint8Array(batch.moves.length);
+	for (const event of events) if ('done' in event) done[event.move] = 1;
+	return batch.moves.filter((_, index) => done[index] === 1);
 }
 
 /**
@@ -606,19 +653,22 @@ export async function lastMove(
 	const batches = await Journal.load(dir);
 	const done = ({ journal, events }: (typeof batches)[number]) =>
 		finishedMoves(journal.batch, events);
-	// Each photo an undo put back, as `<batch it undid>:<id the photo had before that batch>`. An
-	// undo cut off or blocked partway leaves the rest of its batch to undo again.
-	const putBack = new Set(
-		batches.flatMap((loaded) => {
-			const { undoes } = loaded.journal.batch;
-			return undoes ? done(loaded).map((move) => `${undoes}:${move.newId}`) : [];
-		})
-	);
+	// The ids photos had before each batch an undo put them back from. An undo cut off or blocked
+	// partway leaves the rest of its batch to undo again.
+	const putBack = new Map<string, Set<string>>();
+	for (const loaded of batches) {
+		const { undoes } = loaded.journal.batch;
+		if (!undoes) continue;
+		const ids = putBack.get(undoes) ?? new Set<string>();
+		for (const move of done(loaded)) ids.add(move.newId);
+		putBack.set(undoes, ids);
+	}
 	for (const loaded of batches.toReversed()) {
 		const { journal } = loaded;
 		const { batch } = journal;
 		if (batch.root !== root || batch.kind !== 'move') continue;
-		const moved = done(loaded).filter((move) => !putBack.has(`${batch.id}:${move.id}`));
+		const undone = putBack.get(batch.id);
+		const moved = done(loaded).filter((move) => !undone?.has(move.id));
 		if (moved.length === 0) continue;
 		return { journal, moved };
 	}
