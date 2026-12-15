@@ -209,16 +209,48 @@ export class AppSession {
 				toast.setAttribute('data-harness-seen', '');
 		});
 		await this.page.keyboard.press('Meta+e');
-		await this.page.getByRole('button', { name: 'Write sidecars' }).click();
+		await this.page.getByRole('dialog').getByRole('button', { name: 'Export ratings' }).click();
 		const toast = this.page
 			.locator('[data-sonner-toast]:not([data-harness-seen])')
-			.getByText(/^(Wrote|Couldn't write) /);
+			.getByText(/^(Exported|Couldn't export) /);
 		await toast.waitFor({ timeout });
 		return (await toast.textContent()) ?? '';
 	}
 
 	async text(): Promise<string> {
 		return this.page.locator('body').innerText();
+	}
+
+	/** The page as a screen reader gets it: Playwright's ARIA snapshot, roles and names. */
+	async aria(): Promise<string> {
+		return this.page.locator('body').ariaSnapshot();
+	}
+
+	/** The window's title, as the Window menu and screen readers read it. */
+	async title(): Promise<string> {
+		return this.app.evaluate(
+			({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.getTitle() ?? ''
+		);
+	}
+
+	/**
+	 * Clicks an app menu item by its labels, like ['Photo', 'Keep']. The page sees no input from
+	 * a menu, so a shift in answer to the click would count against it; like one after a key
+	 * press, it's expected, and left out.
+	 */
+	async menu(labels: string[]): Promise<void> {
+		await this.app.evaluate(({ Menu }, path) => {
+			let items = Menu.getApplicationMenu()?.items ?? [];
+			let found;
+			for (const label of path) {
+				found = items.find((item) => item.label === label);
+				if (!found) throw new Error(`no menu item ${path.join(' > ')}`);
+				items = found.submenu?.items ?? [];
+			}
+			found?.click();
+		}, labels);
+		await this.settle();
+		this.#layoutShift = (await this.state()).layoutShift;
 	}
 
 	async screenshot(path: string): Promise<void> {

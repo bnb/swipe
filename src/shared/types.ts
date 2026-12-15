@@ -161,6 +161,8 @@ export interface ExportResult {
 
 /** What moving photos into decision folders would do, shown before anything moves. */
 export interface MovePreview {
+	/** The folder names this preview used, picked for the folder unless the dialog sent its own. */
+	folders: MoveFolders;
 	summary: Record<Decision, { photos: number; bytes: number }>;
 	skipped: { name: string; reason: string }[];
 	inPlace: number;
@@ -199,6 +201,8 @@ export type MenuAction =
 	| 'undo-move'
 	| 'stats'
 	| 'undo'
+	| 'info'
+	| `decide:${Decision}`
 	| `filter:${Filter}`;
 
 export type Filter = 'all' | 'undecided' | Decision;
@@ -219,7 +223,8 @@ export interface SwipeApi {
 	focus(folder: string, ids: string[]): void;
 	decide(folder: string, id: string, record: Omit<DecisionRecord, 'meta'> | null): Promise<void>;
 	exportRatings(folder: string): Promise<ExportResult>;
-	previewMove(folder: string, folders: MoveFolders): Promise<MovePreview>;
+	/** Without `folders`, main picks the names for this folder. */
+	previewMove(folder: string, folders?: MoveFolders): Promise<MovePreview>;
 	move(folder: string): Promise<MoveResult>;
 	undoMove(folder: string): Promise<MoveResult>;
 	notices(): Promise<Notice[]>;

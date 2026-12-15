@@ -43,6 +43,10 @@ export interface Expectation {
 	/** Strings the visible text must contain. */
 	text?: string[];
 	notText?: string[];
+	/** Strings the ARIA snapshot (roles and accessible names, as Playwright writes them) must contain. */
+	aria?: string[];
+	/** The window title. */
+	title?: string;
 	/** Sidecar file name to the XMP rating it must hold. */
 	sidecars?: Record<string, number>;
 	/** Achievement ids that must be unlocked. */
@@ -88,7 +92,9 @@ type Action =
 	 * Rename files or folders from outside the app, `[from, to]` relative to the open folder, then
 	 * wait for it to notice. `../` reaches out of the folder, to drag things in and out.
 	 */
-	| { moveFiles: [string, string][] };
+	| { moveFiles: [string, string][] }
+	/** Click an app menu item by its labels, like ["Photo", "Keep"]. */
+	| { menu: string[] };
 
 export type Step = Action & { label?: string; expect?: Expectation };
 
@@ -157,6 +163,7 @@ function describeStep(step: Step): string {
 	if ('addFiles' in step) return 'add files';
 	if ('removeFiles' in step) return 'remove files';
 	if ('moveFiles' in step) return 'move files';
+	if ('menu' in step) return `menu ${step.menu.join(' > ')}`;
 	if ('undoMove' in step) return 'undo move';
 	if ('corruptDecisions' in step) return 'corrupt decisions';
 	return 'move';
@@ -215,6 +222,12 @@ async function check(
 		for (const unwanted of expect.notText ?? [])
 			if (text.includes(unwanted)) failures.push(`text: unexpected "${unwanted}"`);
 	}
+	if (expect.aria) {
+		const aria = await session.aria();
+		for (const wanted of expect.aria)
+			if (!aria.includes(wanted)) failures.push(`aria: missing "${wanted}"`);
+	}
+	if (expect.title !== undefined) same('title', await session.title(), expect.title);
 	if (expect.sidecars) same('sidecars', await readSidecars(photos), expect.sidecars);
 	for (const id of expect.unlocked ?? [])
 		if (!state.unlocked.includes(id)) failures.push(`unlocked: missing ${id}`);
@@ -311,6 +324,7 @@ export async function runScenario(
 			else if ('relaunch' in step)
 				await session.relaunch(step.relaunch === 'folder' ? photos : undefined);
 			else if ('wait' in step) await session.page.waitForTimeout(step.wait);
+			else if ('menu' in step) await session.menu(step.menu);
 			else if ('move' in step) await session.move();
 			else if ('undoMove' in step) await session.undoMove();
 			else if ('killDuringMove' in step) await session.killDuringMove(step.killDuringMove);

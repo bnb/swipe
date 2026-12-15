@@ -16,7 +16,7 @@ export const Start: Story = {
 		title: 'Open a folder to start culling',
 		detail: 'Or drop one here.',
 		actions: [
-			{ label: 'Open folder', keys: '⌘O', onclick: noop },
+			{ label: 'Open folder', keys: 'Meta+O', onclick: noop },
 			{ label: 'Reopen Iceland 2026', onclick: noop }
 		]
 	}
@@ -28,7 +28,7 @@ export const Empty: Story = {
 	args: {
 		title: 'No photos in Downloads',
 		detail: 'swipe shows JPEG and RAW files.',
-		actions: [{ label: 'Open another folder', keys: '⌘O', onclick: noop }]
+		actions: [{ label: 'Open another folder', keys: 'Meta+O', onclick: noop }]
 	}
 };
 
@@ -36,8 +36,8 @@ export const FolderError: Story = {
 	name: 'Error',
 	args: {
 		title: "Can't open Card 2",
-		detail: 'No permission to read it',
-		actions: [{ label: 'Open another folder', keys: '⌘O', onclick: noop }]
+		detail: "swipe isn't allowed to read this folder. Check its permissions.",
+		actions: [{ label: 'Open another folder', keys: 'Meta+O', onclick: noop }]
 	}
 };
 
@@ -46,7 +46,7 @@ export const Done: Story = {
 		title: 'All done',
 		detail: '212 kept of 640 decided.',
 		actions: [
-			{ label: 'Export ratings', keys: '⌘E', onclick: noop },
+			{ label: 'Export ratings', keys: 'Meta+E', onclick: noop },
 			{ label: 'Stats', keys: 'S', onclick: noop }
 		]
 	}

@@ -18,8 +18,8 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterEach, assert, beforeEach, describe, expect, it } from 'vitest';
-import { defaultMoveFolders, planMoves } from '../shared/move-plan.ts';
-import type { Decision, DecisionRecord } from '../shared/types.ts';
+import { planMoves } from '../shared/move-plan.ts';
+import type { Decision, DecisionRecord, MoveFolders } from '../shared/types.ts';
 import { listFiles, listItems } from './index/list.ts';
 import { Journal, lastMove, recover, runBatch, sameFile, undoBatch, type MoveFs } from './move.ts';
 
@@ -74,9 +74,7 @@ describe('runBatch', () => {
 		const outcome = await move({ dsc_1: 'hot' });
 
 		// Assert
-		expect(outcome.collisions).toEqual([
-			{ name: 'DSC_1', reason: "There's already a DSC_1.NEF in hot" }
-		]);
+		expect(outcome.collisions).toEqual([{ name: 'DSC_1', reason: 'DSC_1.NEF is already in hot' }]);
 		expect(await hashes()).toEqual(before);
 	});
 
@@ -93,7 +91,7 @@ describe('runBatch', () => {
 
 		// Assert
 		expect(outcome.changed).toEqual([
-			{ name: 'DSC_1', reason: 'DSC_1.JPG changed since the move was planned' }
+			{ name: 'DSC_1', reason: 'DSC_1.JPG changed. Move again to include it.' }
 		]);
 		expect(await readdir(root)).toEqual(['DSC_1.JPG']);
 	});
@@ -143,7 +141,7 @@ describe('runBatch', () => {
 		);
 
 		// Assert
-		expect(outcome.changed).toEqual([{ name: 'DSC_1', reason: 'DSC_1.JPG is gone' }]);
+		expect(outcome.changed).toEqual([{ name: 'DSC_1', reason: 'DSC_1.JPG is missing' }]);
 	});
 
 	it('should copy, check and only then remove across volumes', async () => {
@@ -199,7 +197,7 @@ describe('runBatch', () => {
 		);
 
 		// Assert
-		expect(outcome.failed[0]?.reason).toBe('No permission to move it');
+		expect(outcome.failed[0]?.reason).toBe("swipe isn't allowed to change this folder");
 		expect(await readFile(join(root, 'DSC_1.JPG'), 'utf8')).toBe('jpeg');
 	});
 
@@ -293,7 +291,9 @@ describe('runBatch', () => {
 		const outcome = await move({ dsc_1: 'hot' }, locked);
 
 		// Assert
-		expect(outcome.failed).toEqual([{ name: 'DSC_1', reason: 'No permission to move it' }]);
+		expect(outcome.failed).toEqual([
+			{ name: 'DSC_1', reason: "swipe isn't allowed to change this folder" }
+		]);
 		expect(await hashes()).toEqual(before);
 	});
 
@@ -301,7 +301,9 @@ describe('runBatch', () => {
 		['ENOSPC', 'The disk is full'],
 		['EROFS', 'The disk is read-only'],
 		['EXDEV', "Couldn't move it to the other disk"],
-		['EIO', "The disk couldn't be read"],
+		['EIO', 'The disk had an error'],
+		['ENOTDIR', "A file is using the folder's name"],
+		['ENOENT', 'A file is missing'],
 		['EWHATEVER', "Couldn't move it"]
 	])('should say %s in short copy, with no paths', async (code, reason) => {
 		// Arrange: the raw error names the full path, as Node's do.
@@ -445,7 +447,7 @@ describe('runBatch', () => {
 
 		// Assert
 		expect(outcome.collisions).toEqual([
-			{ name: 'DSC_1', reason: "There's already a ._DSC_1.JPG in hot" }
+			{ name: 'DSC_1', reason: '._DSC_1.JPG is already in hot' }
 		]);
 		expect(await hashes()).toEqual(before);
 	});
@@ -1112,6 +1114,9 @@ async function files(contents: Record<string, string>): Promise<void> {
 	}
 }
 
+// These tests are about how photos move, so they name the folders themselves.
+const folders: MoveFolders = { super: 'super', hot: 'hot', not: 'not' };
+
 async function planFor(choices: Record<string, Decision>) {
 	const items = await listItems(root);
 	const decided: Record<string, DecisionRecord> = Object.fromEntries(
@@ -1122,7 +1127,7 @@ async function planFor(choices: Record<string, Decision>) {
 		const { size, mtimeMs } = await stat(join(root, path));
 		info.set(path, { bytes: size, mtimeMs });
 	}
-	return planMoves(items, decided, defaultMoveFolders, (path) => info.get(path));
+	return planMoves(items, decided, folders, (path) => info.get(path));
 }
 
 async function move(choices: Record<string, Decision>, fs?: MoveFs) {

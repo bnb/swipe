@@ -48,7 +48,7 @@
 			"wait": 1500,
 			"label": "the save fails",
 			"expect": {
-				"text": ["Couldn't save a decision, so it was taken back"],
+				"text": ["Couldn't save that decision. Try again."],
 				"decided": 1,
 				"decisions": {
 					"dsc_0001": "hot",

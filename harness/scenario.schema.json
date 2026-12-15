@@ -212,6 +212,17 @@
 						"type": "string"
 					}
 				},
+				"aria": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					},
+					"description": "Strings the ARIA snapshot (roles and accessible names, as Playwright writes them) must contain."
+				},
+				"title": {
+					"type": "string",
+					"description": "The window title."
+				},
 				"sidecars": {
 					"type": "object",
 					"additionalProperties": {
@@ -427,6 +438,17 @@
 								"minItems": 2,
 								"maxItems": 2
 							}
+						}
+					}
+				},
+				{
+					"required": ["menu"],
+					"properties": {
+						"menu": {
+							"description": "Click an app menu item by its labels, like [\"Photo\", \"Keep\"].",
+							"type": "array",
+							"items": { "type": "string" },
+							"minItems": 2
 						}
 					}
 				}

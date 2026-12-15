@@ -1,12 +1,59 @@
 import type { Decision, Filter } from '../../shared/types.ts';
 
-export const decisionLabel: Record<Decision, string> = { super: 'Super', hot: 'Hot', not: 'Not' };
+// The stored decisions keep their first names (hot, not); people see Keep and Reject.
+export const decisionLabel: Record<Decision, string> = {
+	super: 'Super',
+	hot: 'Keep',
+	not: 'Reject'
+};
 
 export const filterLabel: Record<Filter, string> = {
-	all: 'All',
+	all: 'All Photos',
 	undecided: 'Undecided',
 	...decisionLabel
 };
+
+/** What an empty filtered list says. */
+export const emptyFilterTitle = (filter: Filter): string =>
+	filter === 'undecided' ? 'No undecided photos' : `No photos marked ${filterLabel[filter]}`;
+
+/**
+ * What the move dialog says about photos that won't move, or undefined when there are none. A
+ * zero count says nothing, so it's left out.
+ */
+export function stayPutText(undecided: number, inPlace: number): string | undefined {
+	const parts = [
+		undecided > 0 && `${undecided} undecided photo${undecided === 1 ? '' : 's'}`,
+		inPlace > 0 && `${inPlace} already in place`
+	].filter(Boolean);
+	if (parts.length === 0) return undefined;
+	return `${parts.join(' and ')} ${undecided + inPlace === 1 ? 'stays' : 'stay'} put.`;
+}
+
+const macSymbols = { Control: '⌃', Alt: '⌥', Shift: '⇧', Meta: '⌘' };
+
+/**
+ * A shortcut as the platform shows it, from its aria-keyshortcuts form like "Meta+Shift+M":
+ * ⇧⌘M on a Mac, with the modifiers in Apple's order, and Ctrl+Shift+M elsewhere.
+ */
+export function shortcutLabel(shortcut: string, mac: boolean): string {
+	const keys = shortcut.split('+');
+	if (!mac) return keys.map((key) => (key === 'Control' ? 'Ctrl' : key)).join('+');
+	const symbols = Object.entries(macSymbols)
+		.filter(([name]) => keys.includes(name))
+		.map(([, symbol]) => symbol);
+	return [...symbols, keys.at(-1)].join('');
+}
+
+/** What the move dialog calls a move or undo under way: its title and its progress bar's name. */
+export const movingLabels = (undo: boolean) =>
+	undo
+		? { title: 'Putting photos back', progress: 'Photos put back' }
+		: { title: 'Moving photos', progress: 'Photos moved' };
+
+/** The window title, which screen readers and the Window menu read: the open folder's name first. */
+export const windowTitle = (folder: string | undefined): string =>
+	folder ? `${folder} - swipe` : 'swipe';
 
 const units = ['B', 'KB', 'MB', 'GB', 'TB'];
 

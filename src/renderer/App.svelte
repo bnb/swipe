@@ -1,12 +1,13 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import type { Stats } from '../shared/stats.ts';
-	import type { Filter, MenuAction } from '../shared/types.ts';
+	import type { Decision, Filter, MenuAction } from '../shared/types.ts';
 	import { Toaster } from '$lib/components/ui/sonner/index.ts';
 	import { achievements } from '$lib/achievements.ts';
 	import type { Culler } from '$lib/culler.svelte.ts';
-	import { filterLabel } from '$lib/format.ts';
+	import { emptyFilterTitle, windowTitle } from '$lib/format.ts';
 	import { exposeHarness } from '$lib/harness.ts';
+	import { modKey } from '$lib/platform.ts';
 	import { toast } from 'svelte-sonner';
 	import ExportDialog from './components/ExportDialog.svelte';
 	import MoveDialog from './components/MoveDialog.svelte';
@@ -19,7 +20,6 @@
 	let { culler }: { culler: Culler } = $props();
 
 	const filters: Filter[] = ['all', 'undecided', 'super', 'hot', 'not'];
-	const modLabel = navigator.userAgent.includes('Mac') ? '⌘' : 'Ctrl+';
 
 	let stats = $state.raw<{ folder?: Stats; all: Stats }>();
 	let dragging = $state(false);
@@ -55,6 +55,9 @@
 		}
 		else if (action === 'stats') void toggleStats();
 		else if (action === 'undo') culler.undo(performance.now());
+		else if (action === 'info') culler.showInfo = !culler.showInfo;
+		else if (action.startsWith('decide:'))
+			culler.choose(action.slice('decide:'.length) as Decision, performance.now());
 		else culler.setFilter(action.slice('filter:'.length) as Filter);
 	}
 
@@ -138,13 +141,17 @@
 	{ondrop}
 />
 
+<svelte:head>
+	<title>{windowTitle(status.kind === 'ready' ? culler.folderName : undefined)}</title>
+</svelte:head>
+
 <main class="relative h-screen w-screen overflow-hidden bg-neutral-950 select-none">
 	{#if status.kind === 'start'}
 		<StatusScreen
 			title="Open a folder to start culling"
 			detail="Or drop one here."
 			actions={[
-				{ label: 'Open folder', keys: `${modLabel}O`, onclick: () => void culler.pick() },
+				{ label: 'Open folder', keys: `${modKey}+O`, onclick: () => void culler.pick() },
 				...(culler.settings.lastFolder
 					? [
 							{
@@ -161,18 +168,20 @@
 		<StatusScreen
 			title="Can't open {culler.folderName}"
 			detail={status.reason}
-			actions={[{ label: 'Open another folder', keys: `${modLabel}O`, onclick: () => void culler.pick() }]}
+			actions={[{ label: 'Open another folder', keys: `${modKey}+O`, onclick: () => void culler.pick() }]}
 		/>
 	{:else if culler.items.length === 0}
 		<StatusScreen
 			title="No photos in {culler.folderName}"
 			detail="swipe shows JPEG and RAW files."
-			actions={[{ label: 'Open another folder', keys: `${modLabel}O`, onclick: () => void culler.pick() }]}
+			actions={[{ label: 'Open another folder', keys: `${modKey}+O`, onclick: () => void culler.pick() }]}
 		/>
 	{:else if culler.list.length === 0}
 		<StatusScreen
-			title="Nothing in {filterLabel[culler.filter].toLowerCase()}"
-			actions={[{ label: 'Show all', keys: `${modLabel}1`, onclick: () => culler.setFilter('all') }]}
+			title={emptyFilterTitle(culler.filter)}
+			actions={[
+				{ label: 'Show all photos', keys: `${modKey}+1`, onclick: () => culler.setFilter('all') }
+			]}
 		/>
 	{:else}
 		<!-- The viewer stays mounted under the done screen, so undo from there draws at once. -->
@@ -182,8 +191,8 @@
 				title="All done"
 				detail="{kept} kept of {decidedCount} decided."
 				actions={[
-					{ label: 'Move into folders', keys: `⇧${modLabel}M`, onclick: openMove },
-					{ label: 'Export ratings', keys: `${modLabel}E`, onclick: openExport },
+					{ label: 'Move into folders', keys: `${modKey}+Shift+M`, onclick: openMove },
+					{ label: 'Export ratings', keys: `${modKey}+E`, onclick: openExport },
 					{ label: 'Stats', keys: 'S', onclick: () => void toggleStats() }
 				]}
 			/>
@@ -226,12 +235,9 @@
 	/>
 	<MoveDialog
 		state={culler.move}
-		folders={culler.settings.moveFolders}
+		folders={culler.moveFolders}
 		canUndo={culler.canUndoMove}
-		onrename={(decision, name) => {
-			culler.setMoveFolder(decision, name);
-			void culler.previewMove();
-		}}
+		onrename={(decision, name) => culler.setMoveFolder(decision, name)}
 		onconfirm={() => void culler.runMove()}
 		onundo={() => void culler.runMove(true)}
 		onclose={() => (culler.move = undefined)}
