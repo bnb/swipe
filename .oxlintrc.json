@@ -18,6 +18,18 @@
 	],
 	"rules": {
 		"typescript/no-explicit-any": "error",
+		// Nothing in swipe calls a deprecated API (--type-aware, through oxlint-tsgolint).
+		"typescript/no-deprecated": "error",
+		// --type-aware also turns on these type-aware rules; they get their own pass.
+		"typescript/no-unsafe-type-assertion": "off",
+		"typescript/require-array-sort-compare": "off",
+		"typescript/no-meaningless-void-operator": "off",
+		"typescript/no-unnecessary-type-parameters": "off",
+		"typescript/no-unnecessary-type-conversion": "off",
+		"typescript/no-unnecessary-type-assertion": "off",
+		"typescript/no-unnecessary-boolean-literal-compare": "off",
+		"typescript/no-base-to-string": "off",
+		"typescript/consistent-return": "off",
 		"import/no-unassigned-import": "off",
 		"no-await-in-loop": "off",
 		"unicorn/require-module-specifiers": "off"
@@ -29,6 +41,50 @@
 				// A worker or utility process postMessage has no target origin; the rule is for window.postMessage.
 				"unicorn/require-post-message-target-origin": "off"
 			}
+		},
+		{
+			// Shared code runs in main and the window, and its tests run under plain Node.
+			"files": ["src/shared/**"],
+			"rules": {
+				"no-restricted-imports": [
+					"error",
+					{
+						"paths": [{ "name": "electron", "message": "src/shared must not import electron." }],
+						"patterns": [
+							{ "group": ["electron/*"], "message": "src/shared must not import electron." }
+						]
+					}
+				]
+			}
+		},
+		{
+			// The window reaches main only through the SwipeApi that main.ts reads and hands to the Culler.
+			"files": ["src/renderer/**"],
+			"rules": {
+				"no-restricted-imports": [
+					"error",
+					{
+						"paths": [
+							{ "name": "electron", "message": "The window talks to main through SwipeApi." }
+						],
+						"patterns": [
+							{ "group": ["electron/*"], "message": "The window talks to main through SwipeApi." }
+						]
+					}
+				],
+				"no-restricted-properties": [
+					"error",
+					{
+						"object": "window",
+						"property": "swipe",
+						"message": "Use the SwipeApi main.ts hands the Culler (culler.api)."
+					}
+				]
+			}
+		},
+		{
+			"files": ["src/renderer/main.ts"],
+			"rules": { "no-restricted-properties": "off" }
 		},
 		{
 			"files": ["**/*.spec.ts"],

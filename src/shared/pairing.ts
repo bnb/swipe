@@ -1,3 +1,4 @@
+import { elementAt } from './element-at.ts';
 import type { Item, ItemChanges } from './types.ts';
 
 export const rawExtensions = new Set([
@@ -116,13 +117,13 @@ export function mergeItems(list: readonly Item[], added: readonly Item[]): Item[
 		let high = list.length;
 		while (low < high) {
 			const middle = (low + high) >>> 1;
-			if (byId(list[middle], item) < 0) low = middle + 1;
+			if (byId(elementAt(list, middle), item) < 0) low = middle + 1;
 			else high = middle;
 		}
-		for (; from < low; from++) merged.push(list[from]);
+		for (; from < low; from++) merged.push(elementAt(list, from));
 		merged.push(item);
 	}
-	for (; from < list.length; from++) merged.push(list[from]);
+	for (; from < list.length; from++) merged.push(elementAt(list, from));
 	return merged;
 }
 

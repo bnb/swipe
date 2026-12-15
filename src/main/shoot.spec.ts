@@ -2,7 +2,7 @@ import { appendFile, chmod, link, mkdtemp, readdir, rm, writeFile } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setImmediate, setTimeout as sleep } from 'node:timers/promises';
-import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, assert, beforeEach, describe, expect, it } from 'vitest';
 import { defaultMoveFolders } from '../shared/move-plan.ts';
 import type { FolderChanges, FolderItems, Item, ItemMeta } from '../shared/types.ts';
 import { testExifTool } from '../../test/exiftool.ts';
@@ -417,6 +417,7 @@ describe('Shoot.decide', () => {
 		await shoot.idle();
 
 		// Assert
+		assert(saved);
 		expect(saved.decision).toBe('hot');
 		expect(saved.meta).toMatchObject({ width: 120, height: 80 });
 		expect(saved.meta.jpegBytes).toBeGreaterThan(0);
@@ -488,6 +489,7 @@ describe('Shoot.exportRatings', () => {
 		await shoot.close();
 		const folders = join(base, 'data', 'folders');
 		const [file] = await readdir(folders);
+		assert(file);
 		await writeFile(join(folders, file), 'not json');
 		shoot = make();
 

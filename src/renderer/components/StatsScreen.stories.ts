@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/svelte-vite';
+import { elementAt } from '../../shared/element-at.ts';
 import { computeStats } from '../../shared/stats.ts';
 import type { Decision, DecisionRecord, ItemMeta } from '../../shared/types.ts';
 import { achievements } from '$lib/achievements.ts';
@@ -13,7 +14,7 @@ const cycle: Decision[] = ['hot', 'not', 'not', 'super', 'hot', 'not'];
 
 function decisions(count: number): DecisionRecord[] {
 	return Array.from({ length: count }, (_, index) => ({
-		decision: cycle[index % cycle.length],
+		decision: elementAt(cycle, index % cycle.length),
 		at: Date.UTC(2026, 10, 1) + index * 2000,
 		ms: 900 + (index % 7) * 250,
 		meta: { ...cameras[index % cameras.length], jpegBytes: 9_400_000, rawBytes: 24_800_000 }
