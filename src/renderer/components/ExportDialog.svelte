@@ -28,8 +28,8 @@
 				{:else if count === 0}
 					Nothing to export yet. Decide on a photo first.
 				{:else}
-					Writes an XMP sidecar next to {count} photo{count === 1 ? '' : 's'}: Super is 5 stars, Keep
-					is 4, Reject is flagged rejected. Your photos aren't changed.
+					Saves ratings in XMP sidecars next to {count} photo{count === 1 ? '' : 's'}: 5 stars for
+					Super, 4 for Keep, the reject flag for Reject. Your photos aren't changed.
 				{/if}
 			</Dialog.Description>
 		</Dialog.Header>

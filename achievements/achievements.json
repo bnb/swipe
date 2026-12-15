@@ -15,7 +15,7 @@
 		{
 			"id": "first-super",
 			"title": "Super",
-			"description": "Mark a photo super.",
+			"description": "Mark a photo Super.",
 			"when": [
 				{
 					"metric": "totalSupers",

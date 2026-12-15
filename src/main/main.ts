@@ -176,7 +176,7 @@ function buildMenu() {
 				{ type: 'separator' },
 				// Only holding the key shows the RAW, so the item lists the key without doing anything.
 				{
-					label: 'Show RAW (Hold)',
+					label: 'Hold to Show RAW',
 					accelerator: 'Space',
 					registerAccelerator: false,
 					enabled: false
@@ -193,9 +193,9 @@ function buildMenu() {
 				{ type: 'separator' },
 				menuItem('All Photos', 'filter:all', 'CmdOrCtrl+1'),
 				menuItem('Undecided', 'filter:undecided', 'CmdOrCtrl+2'),
-				menuItem('Super', 'filter:super', 'CmdOrCtrl+3'),
-				menuItem('Keep', 'filter:hot', 'CmdOrCtrl+4'),
-				menuItem('Reject', 'filter:not', 'CmdOrCtrl+5'),
+				menuItem('Marked Super', 'filter:super', 'CmdOrCtrl+3'),
+				menuItem('Marked Keep', 'filter:hot', 'CmdOrCtrl+4'),
+				menuItem('Marked Reject', 'filter:not', 'CmdOrCtrl+5'),
 				{ type: 'separator' },
 				{ role: 'togglefullscreen' }
 			]

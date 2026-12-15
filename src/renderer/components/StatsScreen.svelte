@@ -48,7 +48,7 @@
 				{#each rows.slice(0, 8) as row (row.key)}
 					<li class="grid grid-cols-[1fr_auto] items-center gap-x-3 text-sm">
 						<span class="truncate text-neutral-200" title={row.key}>{row.key}</span>
-						<span class="text-neutral-400 tabular-nums">{formatPercent(row.keepRate)} of {row.total}</span>
+						<span class="text-neutral-400 tabular-nums">{formatPercent(row.keepRate)} kept of {row.total}</span>
 						<span class="col-span-2 h-1 rounded-full bg-white/10">
 							<span
 								class="block h-full rounded-full bg-white/50"
@@ -140,7 +140,7 @@
 			</section>
 
 			<section>
-				<h2 class="mb-3 text-sm font-medium">Keep rate</h2>
+				<h2 class="mb-3 text-sm font-medium">Keep rate by gear and settings</h2>
 				<div class="grid gap-8 sm:grid-cols-2 lg:grid-cols-3">
 					{#each sections as [key, label] (key)}
 						{@render table(stats.by[key], label)}
