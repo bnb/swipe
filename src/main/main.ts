@@ -1,13 +1,10 @@
 import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import {
 	app,
 	BrowserWindow,
 	dialog,
 	ipcMain,
 	Menu,
-	net,
-	protocol,
 	utilityProcess,
 	type MenuItemConstructorOptions
 } from 'electron';
@@ -26,7 +23,6 @@ import { createExifTool, ExifQueue } from './exif.ts';
 import { Indexer } from './index/indexer.ts';
 import { emit, initLog } from './log.ts';
 import { Shoot } from './shoot.ts';
-import { servedPath } from './serve.ts';
 import { startup } from './startup.ts';
 import { Store } from './store.ts';
 
@@ -56,26 +52,19 @@ const cache = new PreviewCache(join(userData, 'previews'), 2 * 1024 ** 3);
 void cache.load();
 const store = new Store(userData, (error, file) => emit({ store: { file } }, error));
 
-const scheme = 'swipe';
-protocol.registerSchemesAsPrivileged([
-	{
-		scheme,
-		privileges: {
-			standard: true,
-			secure: true,
-			supportFetchAPI: true,
-			stream: true,
-			corsEnabled: true
-		}
-	}
-]);
-const urlFor = (path: string) => `${scheme}://file/?path=${encodeURIComponent(path)}`;
-const previewUrlFor = (id: string) => `${scheme}://file/?preview=${encodeURIComponent(id)}`;
-
 let window: BrowserWindow | undefined;
 
-const indexer = new Indexer(() =>
-	utilityProcess.fork(join(__dirname, 'worker.cjs'), [], { serviceName: 'swipe folder index' })
+const indexer = new Indexer(
+	() =>
+		utilityProcess.fork(join(__dirname, 'worker.cjs'), [], { serviceName: 'swipe folder index' }),
+	{
+		cacheDir: cache.dir,
+		// Each decode worker had a port to the process that ended; they ask again for new ones.
+		restarted: () => {
+			emit({ index: { action: 'restart' } });
+			window?.webContents.send('files-reset');
+		}
+	}
 );
 
 const shoot = new Shoot({
@@ -83,7 +72,6 @@ const shoot = new Shoot({
 	exiftool,
 	exif,
 	cache,
-	urls: { urlFor, previewUrlFor },
 	journals: join(userData, 'moves'),
 	index: indexer,
 	onItems: (batch) => window?.webContents.send('folder-items', batch),
@@ -110,6 +98,11 @@ ipcMain.handle('open-folder', async (_event, path: string) => {
 	return result.ok ? viewed(result) : result;
 });
 ipcMain.on('shown', (_event, path: string) => shoot.shown(path));
+// One end of a channel from a decode worker to the index process, which serves it photo bytes, so
+// they never pass through here.
+ipcMain.on('files-port', (event) => {
+	for (const port of event.ports) indexer.connect(port);
+});
 ipcMain.handle('decision-meta', (_event, path: string) => shoot.decisionMeta(path));
 ipcMain.handle('prepare', (_event, path: string, id: string) => shoot.current(path).prepare(id));
 ipcMain.handle('raw-preview', (_event, path: string, id: string) =>
@@ -254,22 +247,11 @@ app.on('open-file', (event, path) => {
 
 function start() {
 	indexer.start();
-	protocol.handle(scheme, async (request) => {
-		const path = await servedPath(request.url, shoot.folder, cache.dir);
-		if (path === undefined) return new Response('Not found', { status: 404 });
-		const file = await net.fetch(pathToFileURL(path).toString());
-		// The page loads from file:// in production and http://localhost in dev; both may read these.
-		const headers = new Headers(file.headers);
-		headers.set('access-control-allow-origin', '*');
-		return new Response(file.body, { status: file.status, headers });
-	});
 	buildMenu();
 	createWindow();
-	// Two first uses cost main a lot while the first photo of a 50,000-photo folder waited: the first
-	// swipe:// request compiles Node's fetch (undici) and Electron's net, 31 to 122 ms, and the first
-	// capture date sets up ICU's date formats, 13 to 21 ms. Doing both now, with no folder open, pays
-	// for them while the window loads its page and nothing waits on main.
-	void net.fetch(urlFor('')).catch(() => undefined);
+	// The first capture date sets up ICU's date formats, 13 to 21 ms of main while the first photo of a
+	// 50,000-photo folder waited. Parsing one now, with no folder open, pays for it while the window
+	// loads its page and nothing waits on main.
 	ExifDateTime.fromEXIF('2026:01:01 00:00:00');
 	app.on('activate', () => {
 		if (!window) createWindow();

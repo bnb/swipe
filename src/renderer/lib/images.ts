@@ -229,19 +229,26 @@ export class ImageCache {
 		this.#pump();
 	}
 
-	async #load(item: Item, variant: Variant): Promise<Slot> {
+	async #load(item: Item, variant: Variant, again = false): Promise<Slot> {
 		try {
 			const source = await this.#source(item, variant);
 			if (source === null) return { state: 'missing' };
-			const { url, width, height, orientation } = source;
+			const { file, width, height, orientation } = source;
 			const bitmap = await this.options.decode({
-				url,
+				file,
 				size: { width, height },
 				orientation,
 				box: this.options.box()
 			});
 			return { state: 'ready', bitmap };
 		} catch (error) {
+			// The preview cache may have evicted a RAW preview since it was asked for; asking main again
+			// extracts it again.
+			const asked = this.#asked.get(item.id);
+			if (variant === 'raw' && !again && asked) {
+				delete asked.preview;
+				return this.#load(item, variant, true);
+			}
 			return { state: 'error', reason: reasonOf(error) };
 		}
 	}

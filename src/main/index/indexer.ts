@@ -2,8 +2,10 @@
 // loop that answers the window. Both ends of the conversation live here: `answerer` in the
 // process, `Indexer` in main.
 import { on, type EventEmitter } from 'node:events';
+import type { MessagePortMain } from 'electron';
 import { Pairer } from '../../shared/pairing.ts';
 import type { Item, ItemChanges } from '../../shared/types.ts';
+import { serveFiles, type FilesPort, type Served } from './files.ts';
 import { walk } from './list.ts';
 import { FolderWatch, type WatchSeams } from './watch.ts';
 
@@ -12,7 +14,11 @@ export type IndexRequest =
 	| { id: number; root: string }
 	/** Look at these paths of the watched folder now; see `FolderWatch.check`. */
 	| { id: number; check: string[] }
-	| { id: number; stop: true };
+	| { id: number; stop: true }
+	/** What file requests may read from now on; see `serveFiles`. */
+	| { id: number; serve: Served }
+	/** Serve file requests on the port sent with this. */
+	| { id: number; port: true };
 
 export type IndexReply =
 	| { id: number; items: Item[] }
@@ -26,16 +32,26 @@ export type IndexReply =
 
 /**
  * The process side: lists each requested folder, posting one reply per part, then watches it.
- * Only one folder is open at a time, so a newer request stops the one before it.
+ * Only one folder is open at a time, so a newer request stops the one before it. It also serves
+ * photo bytes, on each port it's sent with a request.
  */
 export function answerer(
 	post: (reply: IndexReply) => void,
 	seams?: WatchSeams
-): (request: IndexRequest) => Promise<void> {
+): (request: IndexRequest, ports?: FilesPort[]) => Promise<void> {
 	let latest = 0;
 	let watching: FolderWatch | undefined;
-	return async (request) => {
+	let served: Served = {};
+	return async (request, ports = []) => {
 		const { id } = request;
+		if ('serve' in request) {
+			served = request.serve;
+			return;
+		}
+		if ('port' in request) {
+			for (const port of ports) serveFiles(port, () => served);
+			return;
+		}
 		if ('check' in request) {
 			await watching?.check(request.check);
 			return post({ id, done: true });
@@ -76,8 +92,21 @@ export function answerer(
 
 /** What main needs of the utility process: Electron's `UtilityProcess` fits. */
 export interface IndexProcess extends EventEmitter {
-	postMessage(request: IndexRequest): void;
+	postMessage(request: IndexRequest, transfer?: MessagePortMain[]): void;
 }
+
+export interface IndexerOptions {
+	/** The preview cache, whose files the process may serve. */
+	cacheDir?: string;
+	/** Called when a new process replaces one that died, so the ports to the old one are asked again. */
+	restarted?: () => void;
+}
+
+/**
+ * A process that dies within this many ms of starting isn't replaced at once, since a new one would
+ * likely die the same way; the next folder starts one.
+ */
+const restartAfterMs = 1000;
 
 /** Where a watched folder's news goes. */
 export interface IndexWatch {
@@ -87,15 +116,24 @@ export interface IndexWatch {
 	failed(error: Error): void;
 }
 
-/** The main side. A process that dies is started again for the next folder. */
+/**
+ * The main side. A process that dies is replaced at once, since the window's decode workers read
+ * photos through it; its watch is lost until the next folder.
+ */
 export class Indexer {
 	readonly #spawn: () => IndexProcess;
+	readonly #restarted: (() => void) | undefined;
 	#process: IndexProcess | undefined;
+	#forks = 0;
 	#id = 0;
 	#watch: { id: number; to: IndexWatch } | undefined;
+	#served: Served;
+	#stopped = false;
 
-	constructor(spawn: () => IndexProcess) {
+	constructor(spawn: () => IndexProcess, { cacheDir, restarted }: IndexerOptions = {}) {
 		this.#spawn = spawn;
+		this.#restarted = restarted;
+		this.#served = { cacheDir };
 	}
 
 	/** Starts the process ahead of the first folder, so opening one doesn't wait for it. */
@@ -105,6 +143,7 @@ export class Indexer {
 
 	#fork(): IndexProcess {
 		const child = this.#spawn();
+		const startedAt = performance.now();
 		child.on('message', (reply: IndexReply) => {
 			const watch = this.#watch;
 			if (reply.id !== watch?.id) return;
@@ -116,8 +155,18 @@ export class Indexer {
 			this.#process = undefined;
 			this.#watch?.to.failed(new Error('The folder index stopped'));
 			this.#watch = undefined;
+			const lasted = performance.now() - startedAt >= restartAfterMs;
+			if (lasted && !this.#stopped) this.#process = this.#fork();
 		});
+		child.postMessage({ id: ++this.#id, serve: this.#served });
+		if (this.#forks++ > 0) this.#restarted?.();
 		return child;
+	}
+
+	/** Has the process serve photo bytes on `port`; see `serveFiles`. */
+	connect(port: MessagePortMain): void {
+		const child = (this.#process ??= this.#fork());
+		child.postMessage({ id: ++this.#id, port: true }, [port]);
 	}
 
 	/**
@@ -128,6 +177,8 @@ export class Indexer {
 		const id = ++this.#id;
 		const child = (this.#process ??= this.#fork());
 		this.#watch = { id, to: watch };
+		this.#served = { ...this.#served, root };
+		child.postMessage({ id: ++this.#id, serve: this.#served });
 		// Listening starts before asking, and replies queue until they're read.
 		const replies = on(child, 'message', { close: ['exit'] });
 		child.postMessage({ id, root });
@@ -155,8 +206,9 @@ export class Indexer {
 		for await (const [reply] of replies as AsyncIterable<[IndexReply]>) if (reply.id === id) return;
 	}
 
-	/** Stops watching. */
+	/** Stops watching, as the app quits: a process that ends after this isn't replaced. */
 	stop(): void {
+		this.#stopped = true;
 		this.#watch = undefined;
 		this.#process?.postMessage({ id: ++this.#id, stop: true });
 	}

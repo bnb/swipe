@@ -1,5 +1,11 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { FolderChanges, FolderItems, MenuAction, SwipeApi } from './shared/types.ts';
+import {
+	filesPortMessage,
+	type FolderChanges,
+	type FolderItems,
+	type MenuAction,
+	type SwipeApi
+} from './shared/types.ts';
 
 function subscribe<T>(channel: string, listener: (value: T) => void): () => void {
 	const handler = (_event: Electron.IpcRendererEvent, value: T) => listener(value);
@@ -16,6 +22,13 @@ function progress(channel: string): SwipeApi['onMoveProgress'] {
 		return () => ipcRenderer.off(channel, handler);
 	};
 }
+
+// Each decode worker's channel to the index process goes to main from here. Ports can't cross the
+// context bridge, so the page posts them to its own window.
+window.addEventListener('message', (event) => {
+	if (event.source === window && event.data === filesPortMessage)
+		ipcRenderer.postMessage('files-port', null, [...event.ports]);
+});
 
 // A folder from the command line can arrive before the page has subscribed; hold it until then.
 const openPaths: string[] = [];
@@ -56,6 +69,7 @@ const api: SwipeApi = {
 	},
 	onFolderChanged: (listener) => subscribe<FolderChanges>('folder-changed', listener),
 	onFolderItems: (listener) => subscribe<FolderItems>('folder-items', listener),
+	onFilesReset: (listener) => subscribe('files-reset', () => listener()),
 	onMoveProgress: progress('move-progress'),
 	onExportProgress: progress('export-progress'),
 	harness: process.argv.includes('--swipe-harness')

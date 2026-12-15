@@ -351,6 +351,15 @@
 					}
 				},
 				{
+					"required": ["killIndex"],
+					"properties": {
+						"killIndex": {
+							"const": true,
+							"description": "Kill the folder index process, as a crash would. Photos keep coming from the one replacing it."
+						}
+					}
+				},
+				{
 					"required": ["otherVolume"],
 					"properties": {
 						"otherVolume": {

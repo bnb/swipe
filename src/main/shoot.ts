@@ -24,7 +24,7 @@ import type {
 import type { PreviewCache } from './cache.ts';
 import type { ExifQueue } from './exif.ts';
 import { exportRatings } from './export.ts';
-import { Folder, type FolderDeps } from './folder.ts';
+import { Folder } from './folder.ts';
 import type { Indexer, IndexWatch } from './index/indexer.ts';
 import { listFiles } from './index/list.ts';
 import { emit } from './log.ts';
@@ -44,7 +44,6 @@ export interface ShootDeps {
 	exiftool: ExifTool;
 	exif: ExifQueue;
 	cache: PreviewCache;
-	urls: Pick<FolderDeps, 'urlFor' | 'previewUrlFor'>;
 	/** Where move journals live. */
 	journals: string;
 	/** Lists the open folder one part at a time, then watches it. */
@@ -136,10 +135,7 @@ export class Shoot {
 				failed: (error) => emit({ watch: { root: absolute } }, error)
 			});
 			const first = await parts.next();
-			const folder = new Folder(absolute, first.done ? [] : first.value, {
-				...this.deps,
-				...this.deps.urls
-			});
+			const folder = new Folder(absolute, first.done ? [] : first.value, this.deps);
 			this.folder = folder;
 			// An older folder's held listing goes on, to find it's no longer open and stop.
 			this.#release();

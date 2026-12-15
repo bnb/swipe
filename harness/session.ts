@@ -166,6 +166,18 @@ export class AppSession {
 		return (await title.textContent()) ?? '';
 	}
 
+	/** Kills the folder index utility process, and waits until main has started its replacement. */
+	async killIndex(): Promise<void> {
+		const pid = () =>
+			this.app.evaluate(
+				({ app }) => app.getAppMetrics().find((metric) => metric.name === 'swipe folder index')?.pid
+			);
+		const killed = await pid();
+		if (killed === undefined) throw new Error('no folder index process to kill');
+		process.kill(killed, 'SIGKILL');
+		while ([killed, undefined].includes(await pid())) await this.page.waitForTimeout(20);
+	}
+
 	/**
 	 * Starts a move, kills the app once its journal has logged `steps` steps, and starts the
 	 * app again. Counting steps, not time, puts the kill in the middle of the move every run.

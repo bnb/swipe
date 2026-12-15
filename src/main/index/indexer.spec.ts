@@ -1,8 +1,10 @@
-import { cp, mkdtemp, rm } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import type { MessagePortMain } from 'electron';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ItemChanges } from '../../shared/types.ts';
+import { FakeFilesPort } from '../../../test/files-port.ts';
 import { writeFixture } from '../../../test/fixtures/generate.ts';
 import { LocalIndexProcess } from '../../../test/index-process.ts';
 import { ManualWatch } from '../../../test/manual-watch.ts';
@@ -56,7 +58,7 @@ describe('Indexer.list', () => {
 		const indexer = new Indexer(() => child);
 		const earlier = ids(indexer.list(card, recorder()));
 		const later = ids(indexer.list(join(dir, 'other'), recorder()));
-		const [first, second] = child.requests;
+		const [first, second] = child.lists;
 
 		// Act
 		child.emit('message', { id: second.id, items: [{ id: 'other', name: 'OTHER' }] });
@@ -92,7 +94,7 @@ describe('Indexer watching', () => {
 		const watch = recorder();
 		void ids(indexer.list(card, recorder()));
 		void ids(indexer.list(card, watch));
-		const [first, second] = child.requests;
+		const [first, second] = child.lists;
 		const changes = { added: [], removed: ['dsc00001'], changed: [] };
 
 		// Act
@@ -128,7 +130,7 @@ describe('Indexer watching', () => {
 		const indexer = new Indexer(() => child);
 		const watch = recorder();
 		void ids(indexer.list(card, watch));
-		const [request] = child.requests;
+		const [request] = child.lists;
 
 		// Act
 		indexer.stop();
@@ -218,6 +220,100 @@ describe('answerer', () => {
 	});
 });
 
+describe('Indexer serving files', () => {
+	it('should serve the folder it lists on a port it was given', async () => {
+		// Arrange
+		const indexer = track(new Indexer(() => new LocalIndexProcess()));
+		await ids(indexer.list(card, recorder()));
+		const port = new FakeFilesPort();
+		const photo = join(card, 'DCIM', '100MSDCF', 'DSC00001.JPG');
+
+		// Act
+		indexer.connect(port as unknown as MessagePortMain);
+		port.ask({ id: 1, photo });
+
+		// Assert
+		expect(await port.reply()).toEqual({ id: 1, bytes: await readFile(photo) });
+	});
+
+	it('should replace a process that dies, tell it what to serve, and say so', () => {
+		// Arrange
+		vi.useFakeTimers({ toFake: ['performance'] });
+		const spawned: LocalIndexProcess[] = [];
+		let restarts = 0;
+		const indexer = track(
+			new Indexer(() => spawned[spawned.push(new LocalIndexProcess()) - 1], {
+				cacheDir: '/cache',
+				restarted: () => restarts++
+			})
+		);
+		// A listing under way fails with the process; only where its root is matters here.
+		void indexer
+			.list(card, recorder())
+			.next()
+			.catch(() => undefined);
+		vi.advanceTimersByTime(1000);
+
+		// Act
+		spawned[0].die();
+
+		// Assert
+		expect(spawned).toHaveLength(2);
+		expect(restarts).toBe(1);
+		expect(spawned[1].requests[0]).toMatchObject({ serve: { root: card, cacheDir: '/cache' } });
+	});
+
+	it('should leave a process that died starting up to the next folder, and say so then', async () => {
+		// Arrange
+		const spawned: LocalIndexProcess[] = [];
+		let restarts = 0;
+		const indexer = track(
+			new Indexer(() => spawned[spawned.push(new LocalIndexProcess()) - 1], {
+				restarted: () => restarts++
+			})
+		);
+		indexer.start();
+
+		// Act
+		spawned[0].die();
+		const before = { spawned: spawned.length, restarts };
+		await ids(indexer.list(card, recorder()));
+
+		// Assert
+		expect(before).toEqual({ spawned: 1, restarts: 0 });
+		expect({ spawned: spawned.length, restarts }).toEqual({ spawned: 2, restarts: 1 });
+	});
+
+	it('should not replace a process once stopped, as the app quits', () => {
+		// Arrange
+		vi.useFakeTimers({ toFake: ['performance'] });
+		const spawned: LocalIndexProcess[] = [];
+		const indexer = new Indexer(() => spawned[spawned.push(new LocalIndexProcess()) - 1]);
+		indexer.start();
+		vi.advanceTimersByTime(1000);
+
+		// Act
+		indexer.stop();
+		spawned[0].die();
+
+		// Assert
+		expect(spawned).toHaveLength(1);
+	});
+
+	it('should start a process to connect a port to when none runs', () => {
+		// Arrange
+		const child = new LocalIndexProcess({ answers: false });
+		const indexer = track(new Indexer(() => child));
+		const port = new FakeFilesPort();
+
+		// Act
+		indexer.connect(port as unknown as MessagePortMain);
+
+		// Assert
+		expect(child.requests.map((request) => Object.keys(request).at(-1))).toEqual(['serve', 'port']);
+	});
+});
+
 // Helpers
 
 const indexers: Indexer[] = [];
@@ -230,6 +326,7 @@ function track(indexer: Indexer): Indexer {
 
 afterEach(() => {
 	for (const indexer of indexers.splice(0)) indexer.stop();
+	vi.useRealTimers();
 });
 
 function recorder(): IndexWatch & {

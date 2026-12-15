@@ -27,7 +27,8 @@ const items = (count: number, raw = false): Item[] =>
 /** A decoder that hands back fake bitmaps at the size it was asked for, and keeps every one. */
 function fakeDecoder(fail?: (url: string) => string | undefined) {
 	const bitmaps: FakeBitmap[] = [];
-	const decode: Decode = async ({ url, size, box: target }) => {
+	const decode: Decode = async ({ file, size, box: target }) => {
+		const url = 'photo' in file ? file.photo : file.preview;
 		await Promise.resolve();
 		const error = fail?.(url);
 		if (error) throw new Error(error);
@@ -58,8 +59,8 @@ function cache(overrides: Partial<ImageCacheOptions> = {}, pictures?: (id: strin
 	const decoder = fakeDecoder();
 	const picturesOf = (id: string): Pictures =>
 		pictures?.(id) ?? {
-			jpeg: { url: `swipe://photo/${id}.jpg`, width: 4000, height: 3000 },
-			raw: { url: `swipe://preview/${id}.jpg`, width: 1616, height: 1080 }
+			jpeg: { file: { photo: `/card/${id}.jpg` }, width: 4000, height: 3000 },
+			raw: { file: { preview: `/cache/${id}.jpg` }, width: 1616, height: 1080 }
 		};
 	const options: ImageCacheOptions = {
 		api: {
@@ -99,6 +100,43 @@ const ready = (images: ImageCache) =>
 		.map(([key]) => key);
 
 describe('ImageCache', () => {
+	it("should ask main again, once, for a RAW preview it couldn't read", async () => {
+		// Arrange: p0's first preview is gone when read, as one the cache evicted would be; p1's
+		// never reads.
+		const asks = new Map<string, number>();
+		const decoder = fakeDecoder((url) =>
+			url.includes('p1') || url.endsWith('p0-1.jpg') ? 'Unreadable' : undefined
+		);
+		const { images } = cache({
+			decode: decoder.decode,
+			api: {
+				prepare: async (_folder, id) => ({ id }),
+				rawPreview: async (_folder, id) => {
+					asks.set(id, (asks.get(id) ?? 0) + 1);
+					return { file: { preview: `/cache/${id}-${asks.get(id)}.jpg` } };
+				},
+				meta: async () => ({}),
+				focus: () => undefined
+			}
+		});
+
+		// Act
+		images.focus(
+			[
+				{ id: 'p0', name: 'P0', raw: 'P0.ARW' },
+				{ id: 'p1', name: 'P1', raw: 'P1.ARW' }
+			],
+			0,
+			false
+		);
+		await settle();
+
+		// Assert
+		expect(images.get('p0', 'raw')?.state).toBe('ready');
+		expect(images.get('p1', 'raw')).toEqual({ state: 'error', reason: 'Unreadable' });
+		expect(Object.fromEntries(asks)).toEqual({ p0: 2, p1: 2 });
+	});
+
 	it('should decode each picture scaled to fit the box', async () => {
 		// Arrange
 		const { images } = cache();
@@ -152,7 +190,7 @@ describe('ImageCache', () => {
 		}));
 		const preview = { width: 200, height: 150 };
 		const { images } = cache({ maxBytes: 8 * 200 * 150 * 4 }, (id) => ({
-			raw: { url: `swipe://preview/${id}.jpg`, ...preview }
+			raw: { file: { preview: `/cache/${id}.jpg` }, ...preview }
 		}));
 		images.focus(list, 0, false);
 		await settle();
@@ -230,7 +268,7 @@ describe('ImageCache', () => {
 		const { images } = cache({
 			concurrency: 1,
 			decode: (request) => {
-				order.push(request.url);
+				order.push('preview' in request.file ? request.file.preview : request.file.photo);
 				return decoder.decode(request);
 			}
 		});
@@ -240,7 +278,7 @@ describe('ImageCache', () => {
 		await settle();
 
 		// Assert
-		expect(order[0]).toBe('swipe://preview/p0.jpg');
+		expect(order[0]).toBe('/cache/p0.jpg');
 		expect(images.get('p0', 'raw')?.state).toBe('ready');
 	});
 
@@ -252,7 +290,7 @@ describe('ImageCache', () => {
 				? { raw: null }
 				: id === 'p3'
 					? { error: 'Not a photo' }
-					: { jpeg: { url: `swipe://photo/${id}.jpg` } }
+					: { jpeg: { file: { photo: `/card/${id}.jpg` } } }
 		);
 		const list = [...items(2), { id: 'p2', name: 'P2', raw: 'P2.ARW' }, ...items(4).slice(3)];
 		list.push({ id: 'p4', name: 'P4' });
@@ -308,7 +346,7 @@ describe('ImageCache', () => {
 
 		// Assert
 		const decoded = (id: string) =>
-			bitmaps.filter((bitmap) => bitmap.url.endsWith(`photo/${id}.jpg`));
+			bitmaps.filter((bitmap) => bitmap.url.endsWith(`/card/${id}.jpg`));
 		expect(decoded('p0')).toHaveLength(1);
 		expect(decoded('p1')).toHaveLength(2);
 		expect(decoded('p2')).toHaveLength(2);
@@ -390,7 +428,7 @@ describe('ImageCache', () => {
 					return decoder.decode(request);
 				}
 			},
-			(id) => ({ raw: { url: `swipe://preview/${id}.jpg`, orientation: 6 } })
+			(id) => ({ raw: { file: { preview: `/cache/${id}.jpg` }, orientation: 6 } })
 		);
 
 		// Act

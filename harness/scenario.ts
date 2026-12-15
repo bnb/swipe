@@ -69,6 +69,8 @@ type Action =
 	| { undoMove: true }
 	/** Start a move, kill the app once its journal has logged this many steps, and start it again. */
 	| { killDuringMove: number }
+	/** Kill the folder index process, as a crash would. Photos keep coming from the one replacing it. */
+	| { killIndex: true }
 	/** Put this decision folder on another volume (a small disk image), before opening. */
 	| { otherVolume: string }
 	/** Make the fixture folder read-only (true) or writable again (false). */
@@ -147,6 +149,7 @@ function describeStep(step: Step): string {
 	if ('relaunch' in step) return step.relaunch === true ? 'relaunch' : 'relaunch with folder';
 	if ('wait' in step) return `wait ${step.wait}`;
 	if ('killDuringMove' in step) return 'kill during move';
+	if ('killIndex' in step) return 'kill the folder index';
 	if ('otherVolume' in step) return `${step.otherVolume} on another volume`;
 	if ('readOnly' in step) return step.readOnly ? 'read-only' : 'writable';
 	if ('readOnlyData' in step) return step.readOnlyData ? 'read-only data' : 'writable data';
@@ -310,6 +313,7 @@ export async function runScenario(
 			else if ('move' in step) await session.move();
 			else if ('undoMove' in step) await session.undoMove();
 			else if ('killDuringMove' in step) await session.killDuringMove(step.killDuringMove);
+			else if ('killIndex' in step) await session.killIndex();
 			else if ('otherVolume' in step)
 				cleanups.push(await onOtherVolume(base, photos, step.otherVolume));
 			else if ('readOnly' in step) await setReadOnly(photos, step.readOnly);
