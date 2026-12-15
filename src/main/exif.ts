@@ -135,14 +135,21 @@ export interface ReadTags extends ZoneTags {
 	PreviewImage?: string;
 	OtherImage?: string;
 	ThumbnailImage?: string;
+	GPSLatitude?: string;
+	GPSLongitude?: string;
+	GPSPosition?: string;
 	errors?: string[];
+	/** The zone `read` placed the capture time in by its GPS position; see `readTags`. */
+	zone?: string;
 }
 
 /**
- * Where `read` finds a capture time's zone when DateTimeOriginal carries none: offset tags, then
- * another capture time that has one.
+ * Where `read` finds a capture time's zone when DateTimeOriginal carries none: offset tags, the GPS
+ * position, then another capture time that has one.
  */
 const zoneTags = [...TimezoneOffsetTagnames, 'DaylightSavings', ...CapturedAtTagNames] as const;
+
+const gpsTags = ['GPSLatitude', 'GPSLongitude', 'GPSPosition'] as const;
 
 type ZoneTags = Pick<Tags, (typeof zoneTags)[number]>;
 
@@ -163,21 +170,36 @@ const metaTags = [
 	'ImageHeight'
 ] as const;
 
-const tagArgs = [...new Set([...metaTags, ...previewTags, ...zoneTags])].map((tag) => `-${tag}`);
+const tagArgs = [...new Set([...metaTags, ...previewTags, ...zoneTags, ...gpsTags])].map(
+	(tag) => `-${tag}`
+);
 
 /**
  * Reads only the tags swipe uses, unparsed. `read` parses every tag a file has (260 in a Sony
  * ARW), each date through luxon, on the main thread: 4.2 ms per ARW against 0.5 for these, and
  * results landing together held main for 24 to 48 ms while a folder opened.
  */
-export function readTags(
+export async function readTags(
 	exiftool: ExifTool,
 	path: string,
 	fast: '-fast' | '-fast2'
 ): Promise<ReadTags> {
 	// `#` asks for the number: 6, not "Rotate 90 CW". `readRaw` only accepts `Tags` shapes, which
 	// ReadTags narrows to the text exiftool prints.
-	return exiftool.readRaw<ReadTags & Tags>(path, { readArgs: [fast, ...tagArgs, '-Orientation#'] });
+	const tags = await exiftool.readRaw<ReadTags & Tags>(path, {
+		readArgs: [fast, ...tagArgs, '-Orientation#']
+	});
+	const zoned: ZoneTags = tags;
+	const placeByGps =
+		tags.DateTimeOriginal !== undefined &&
+		extractZone(tags.DateTimeOriginal) === undefined &&
+		extractTzOffsetFromTags(zoned) === undefined &&
+		gpsTags.some((tag) => tags[tag] !== undefined);
+	if (!placeByGps) return tags;
+	// `read` looks a GPS position up in a map of every time zone. Only files that need it, a capture
+	// time with no offset anywhere and a GPS position, are read whole for its answer.
+	const { zone } = await exiftool.read(path, { readArgs: [fast] });
+	return { ...tags, zone: zone ?? undefined };
 }
 
 /** The embedded JPEG with the most bytes, which is the largest picture in every format we know. */
@@ -215,8 +237,7 @@ function camera(make: string | undefined, model: string | undefined): string | u
 
 /**
  * ISO 8601 in the zone `read` would give it, or as exiftool printed it when it isn't a date, like
- * "0000:00:00 00:00:00". `read` can also place a zone by GPS position; that lookup loads a map of
- * every time zone, so it's left out.
+ * "0000:00:00 00:00:00".
  */
 function capturedAt(tags: ReadTags): string | undefined {
 	const value = tags.DateTimeOriginal;
@@ -226,6 +247,7 @@ function capturedAt(tags: ReadTags): string | undefined {
 	// skips those, and so does this.
 	const zone =
 		extractTzOffsetFromTags(zoned)?.zone ??
+		tags.zone ??
 		CapturedAtTagNames.map((name) => extractZone(tags[name])).find(
 			(found) => found !== undefined && !isUTC(found.tz)
 		)?.zone;

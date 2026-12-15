@@ -21,6 +21,8 @@ export interface FixtureExif {
 	/** Like "2026:11:01 10:00:00". */
 	capturedAt?: string;
 	orientation?: number;
+	/** Where it was taken, in signed degrees. */
+	gps?: { latitude: number; longitude: number };
 }
 
 export interface FixtureFile {
@@ -178,7 +180,13 @@ function exifTags(exif: FixtureExif): WriteTags {
 		ExposureTime: exif.shutter,
 		ISO: exif.iso,
 		DateTimeOriginal: exif.capturedAt,
-		'Orientation#': exif.orientation
+		'Orientation#': exif.orientation,
+		...(exif.gps && {
+			GPSLatitude: Math.abs(exif.gps.latitude),
+			GPSLatitudeRef: exif.gps.latitude < 0 ? 'S' : 'N',
+			GPSLongitude: Math.abs(exif.gps.longitude),
+			GPSLongitudeRef: exif.gps.longitude < 0 ? 'W' : 'E'
+		})
 	};
 }
 

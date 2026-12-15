@@ -1,9 +1,14 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { testExifTool } from '../../test/exiftool.ts';
+import { writeFixture, type FixtureExif } from '../../test/fixtures/generate.ts';
 import {
 	displaySize,
 	ExifQueue,
 	largestPreviewTag,
+	readTags,
 	toMeta,
 	type ExifWork,
 	type ReadTags
@@ -147,6 +152,26 @@ describe('toMeta', () => {
 	});
 });
 
+describe('readTags', () => {
+	it('should place a capture time with no offset where its GPS position is, as read() does', async () => {
+		// Arrange: taken in Tokyo, with no offset tag.
+		const path = await photo({
+			capturedAt: '2026:12:04 08:50:13',
+			gps: { latitude: 35.68, longitude: 139.69 }
+		});
+
+		try {
+			// Act
+			const meta = toMeta(await readTags(exiftool, path, '-fast2'));
+
+			// Assert
+			expect(meta.capturedAt).toBe('2026-12-04T08:50:13+09:00');
+		} finally {
+			await rm(join(path, '..'), { recursive: true, force: true });
+		}
+	});
+});
+
 describe('ExifQueue', () => {
 	it('should run what is nearest the cursor first', async () => {
 		// Arrange
@@ -223,6 +248,15 @@ describe('ExifQueue', () => {
 });
 
 // Helpers
+
+/** A small JPEG with `exif`, in a folder of its own. */
+async function photo(exif: FixtureExif): Promise<string> {
+	const dir = await mkdtemp(join(tmpdir(), 'swipe-exif-'));
+	await writeFixture(dir, {
+		files: [{ name: 'P.JPG', kind: 'jpeg', width: 60, height: 40, exif }]
+	});
+	return join(dir, 'P.JPG');
+}
 
 /** A binary tag as exiftool prints it. */
 function binary(bytes: number): string {
