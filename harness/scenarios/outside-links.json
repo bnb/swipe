@@ -63,7 +63,7 @@
 			"expect": {
 				"current": "linked",
 				"displayState": "error",
-				"text": ["Can't show linked.JPG"]
+				"text": ["Can't read linked.JPG"]
 			}
 		},
 		{

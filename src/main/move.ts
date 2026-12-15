@@ -29,6 +29,7 @@ import { createInterface } from 'node:readline';
 import { setImmediate } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import writeFileAtomic from 'write-file-atomic';
+import { moveReasons } from '../shared/move-errors.ts';
 import type { PlannedMove } from '../shared/move-plan.ts';
 import { confined } from './confine.ts';
 import { listFiles } from './index/list.ts';
@@ -87,23 +88,9 @@ const closeLog = promisify(close);
 
 const errorCode = (error: unknown) => (error as NodeJS.ErrnoException).code;
 
-/** What the move dialog says for a file that couldn't move. The raw error, paths and all, is logged. */
-const reasons = new Map([
-	['EACCES', 'No permission to move it'],
-	['EPERM', 'No permission to move it'],
-	['EROFS', 'The disk is read-only'],
-	['ENOSPC', 'The disk is full'],
-	['EDQUOT', 'The disk is full'],
-	['EXDEV', "Couldn't move it to the other disk"],
-	['EEXIST', 'Something with that name is already there'],
-	['ENOTDIR', 'A file is in the way of its folder'],
-	['ENOENT', 'A file went missing'],
-	['ENAMETOOLONG', 'The name is too long'],
-	['EBUSY', 'A file is in use'],
-	['EIO', "The disk couldn't be read"],
-	['EMISMATCH', "The copy didn't match the original"]
-]);
-const reasonFor = (error: unknown) => reasons.get(errorCode(error) ?? '') ?? "Couldn't move it";
+/** What the user sees for an error that stopped a file or a move. The raw error, paths and all, is logged. */
+export const reasonFor = (error: unknown) =>
+	moveReasons.get(errorCode(error) ?? '') ?? "Couldn't move it";
 
 /** Lines of a plan or log written or read per slice, between which other work gets in. */
 const sliceLines = 1000;
@@ -511,11 +498,11 @@ async function changedFile(root: string, move: PlannedMove): Promise<string | un
 			info = await stat(join(root, file.from));
 		} catch {
 			if (file.optional) continue;
-			return `${file.from} is gone`;
+			return `${file.from} is missing`;
 		}
 		if (file.bytes === undefined) continue;
 		if (info.size !== file.bytes || info.mtimeMs !== file.mtimeMs)
-			return `${file.from} changed since the move was planned`;
+			return `${file.from} changed. Move again to include it.`;
 	}
 	return undefined;
 }

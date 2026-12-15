@@ -8,6 +8,7 @@ import pMap from 'p-map';
 import { toColumns } from '../shared/decision-columns.ts';
 import { elementAt } from '../shared/element-at.ts';
 import { planMoves, validFolderName, type MovePlan } from '../shared/move-plan.ts';
+import { moveErrors } from '../shared/move-errors.ts';
 import { own } from '../shared/own.ts';
 import type {
 	DecisionRecord,
@@ -34,6 +35,7 @@ import {
 	finishedMoves,
 	Journal,
 	lastMove,
+	reasonFor as moveReason,
 	recover,
 	runBatch,
 	undoBatch,
@@ -72,9 +74,10 @@ const photos = (count: number) => `${count} photo${count === 1 ? '' : 's'}`;
 
 const reasonFor = (error: unknown) => {
 	const code = (error as NodeJS.ErrnoException).code;
-	if (code === 'ENOENT') return 'Folder not found';
-	if (code === 'EACCES' || code === 'EPERM') return 'No permission to read it';
-	return 'It could not be read';
+	if (code === 'ENOENT') return "This folder is missing. If it's on a card or drive, reconnect it.";
+	if (code === 'EACCES' || code === 'EPERM')
+		return "swipe isn't allowed to read this folder. Check its permissions.";
+	return "Couldn't read this folder. Try again.";
 };
 
 export class Shoot {
@@ -108,7 +111,7 @@ export class Shoot {
 				back.length > 0 && `put ${photos(back.length)} back`
 			].filter(Boolean);
 			if (parts.length > 0)
-				this.#notices.push({ message: `A move was cut off: ${parts.join(' and ')}.` });
+				this.#notices.push({ message: `swipe quit during a move. It ${parts.join(' and ')}.` });
 		}
 	}
 
@@ -127,7 +130,7 @@ export class Shoot {
 		const absolute = resolve(path);
 		try {
 			if (!(await stat(absolute)).isDirectory())
-				return { ok: false, path: absolute, reason: 'Not a folder' };
+				return { ok: false, path: absolute, reason: "That's a file. Open the folder it's in." };
 			// What changes while the folder is listed waits until every part is passed on.
 			const early: Parameters<IndexWatch['changed']>[] = [];
 			let listed: Folder | undefined;
@@ -354,7 +357,7 @@ export class Shoot {
 	move(path: string): Promise<MoveResult> {
 		return this.#serial(async () => {
 			const pending = this.#plan;
-			if (pending?.root !== path) throw new Error('Nothing planned for this folder');
+			if (pending?.root !== path) throw new Error(moveErrors.changed);
 			this.#plan = undefined;
 			return this.#run(
 				path,
@@ -376,7 +379,7 @@ export class Shoot {
 	undoMove(path: string): Promise<MoveResult> {
 		return this.#serial(async () => {
 			const last = await lastMove(this.deps.journals, path);
-			if (!last) throw new Error('No move to undo');
+			if (!last) throw new Error(moveErrors.noMove);
 			return this.#run(
 				path,
 				'undo',
@@ -431,6 +434,10 @@ export class Shoot {
 			// From here on, changes go to the window: the result holds every one before.
 			this.#moving = false;
 			return { moved: outcome.moved.length, skipped, folder };
+		} catch (error) {
+			// The window gets a plain reason; the raw error, paths and all, stays in the log.
+			emit({ move: { action, ms: Math.round(performance.now() - begin) } }, error);
+			throw new Error(moveReason(error), { cause: error });
 		} finally {
 			this.#moving = false;
 		}

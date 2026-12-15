@@ -1,8 +1,9 @@
-import { appendFile, chmod, link, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, link, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setImmediate, setTimeout as sleep } from 'node:timers/promises';
 import { afterAll, afterEach, assert, beforeEach, describe, expect, it } from 'vitest';
+import { moveErrors } from '../shared/move-errors.ts';
 import { defaultMoveFolders } from '../shared/move-plan.ts';
 import type { FolderChanges, FolderItems, Item, ItemMeta } from '../shared/types.ts';
 import { testExifTool } from '../../test/exiftool.ts';
@@ -78,8 +79,11 @@ describe('Shoot.open', () => {
 		const file = await shoot.open(join(photos, 'DSC_0002.JPG'));
 
 		// Assert
-		expect(missing).toMatchObject({ ok: false, reason: 'Folder not found' });
-		expect(file).toMatchObject({ ok: false, reason: 'Not a folder' });
+		expect(missing).toMatchObject({
+			ok: false,
+			reason: "This folder is missing. If it's on a card or drive, reconnect it."
+		});
+		expect(file).toMatchObject({ ok: false, reason: "That's a file. Open the folder it's in." });
 	});
 
 	it('should explain a folder it may not read, or one it cannot reach', async () => {
@@ -93,8 +97,11 @@ describe('Shoot.open', () => {
 		await chmod(join(base, 'locked'), 0o755);
 
 		// Assert
-		expect(locked).toMatchObject({ ok: false, reason: 'No permission to read it' });
-		expect(through).toMatchObject({ ok: false, reason: 'It could not be read' });
+		expect(locked).toMatchObject({
+			ok: false,
+			reason: "swipe isn't allowed to read this folder. Check its permissions."
+		});
+		expect(through).toMatchObject({ ok: false, reason: "Couldn't read this folder. Try again." });
 	});
 
 	it('should answer with the first folder of a card and pass on the rest as it is listed', async () => {
@@ -248,8 +255,30 @@ describe('Shoot.move', () => {
 		await expect(
 			shoot.previewMove(photos, { ...defaultMoveFolders, not: '../trash' })
 		).rejects.toThrow(/can't be a folder name/);
-		await expect(shoot.move(photos)).rejects.toThrow('Nothing planned');
-		await expect(shoot.undoMove(photos)).rejects.toThrow('No move to undo');
+		await expect(shoot.move(photos)).rejects.toThrow(moveErrors.changed);
+		await expect(shoot.undoMove(photos)).rejects.toThrow(moveErrors.noMove);
+	});
+
+	it('should fail a move with a plain reason, not the raw error and its paths', async () => {
+		// Arrange: the move's journal can't be written.
+		await shoot.open(photos);
+		await shoot.decide(photos, 'dsc_0001', { decision: 'super', at: 1, ms: 1 });
+		await shoot.previewMove(photos, defaultMoveFolders);
+		await mkdir(join(base, 'moves'));
+		await chmod(join(base, 'moves'), 0o500);
+
+		// Act
+		const failed = shoot.move(photos);
+
+		// Assert
+		await expect(failed).rejects.toThrow(/^No permission to move it$/);
+		await chmod(join(base, 'moves'), 0o755);
+		expect((await readdir(photos)).toSorted()).toEqual([
+			'DSC_0001.JPG',
+			'DSC_0001.NEF',
+			'DSC_0001.xmp',
+			'DSC_0002.JPG'
+		]);
 	});
 });
 
@@ -351,7 +380,9 @@ describe('Shoot.recover', () => {
 		await shoot.recover();
 
 		// Assert
-		expect(shoot.notices()).toEqual([{ message: 'A move was cut off: put 2 photos back.' }]);
+		expect(shoot.notices()).toEqual([
+			{ message: 'swipe quit during a move. It put 2 photos back.' }
+		]);
 		expect((await shoot.open(photos)).ok).toBe(true);
 	});
 
@@ -397,7 +428,7 @@ describe('Shoot.recover', () => {
 		const result = await shoot.open(photos);
 
 		// Assert
-		expect(notices).toEqual([{ message: 'A move was cut off: finished moving 1 photo.' }]);
+		expect(notices).toEqual([{ message: 'swipe quit during a move. It finished moving 1 photo.' }]);
 		expect(shoot.notices()).toEqual([]);
 		expect(result.ok && result.folder.decisions.ids).toEqual(['hot/dsc_0002']);
 	});

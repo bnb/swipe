@@ -53,7 +53,7 @@ export const Result: Story = {
 				skipped: [
 					{ name: 'DSC_0412', reason: "There's already a DSC_0412.NEF in hot" },
 					{ name: 'DSC_0415', reason: 'The disk is full' },
-					{ name: 'DSC_0420', reason: 'DSC_0420.ARW changed since the move was planned' }
+					{ name: 'DSC_0420', reason: 'DSC_0420.ARW changed. Move again to include it.' }
 				],
 				folder: {
 					path: '/Volumes/Card',

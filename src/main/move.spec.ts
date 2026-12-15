@@ -93,7 +93,7 @@ describe('runBatch', () => {
 
 		// Assert
 		expect(outcome.changed).toEqual([
-			{ name: 'DSC_1', reason: 'DSC_1.JPG changed since the move was planned' }
+			{ name: 'DSC_1', reason: 'DSC_1.JPG changed. Move again to include it.' }
 		]);
 		expect(await readdir(root)).toEqual(['DSC_1.JPG']);
 	});
@@ -143,7 +143,7 @@ describe('runBatch', () => {
 		);
 
 		// Assert
-		expect(outcome.changed).toEqual([{ name: 'DSC_1', reason: 'DSC_1.JPG is gone' }]);
+		expect(outcome.changed).toEqual([{ name: 'DSC_1', reason: 'DSC_1.JPG is missing' }]);
 	});
 
 	it('should copy, check and only then remove across volumes', async () => {
@@ -302,6 +302,8 @@ describe('runBatch', () => {
 		['EROFS', 'The disk is read-only'],
 		['EXDEV', "Couldn't move it to the other disk"],
 		['EIO', "The disk couldn't be read"],
+		['ENOTDIR', 'A file already has the name its folder needs'],
+		['ENOENT', 'A file is missing'],
 		['EWHATEVER', "Couldn't move it"]
 	])('should say %s in short copy, with no paths', async (code, reason) => {
 		// Arrange: the raw error names the full path, as Node's do.

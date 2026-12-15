@@ -35,7 +35,7 @@
 			"expect": {
 				"decided": 0,
 				"current": "c_1",
-				"text": ["saved decisions couldn't be read"]
+				"text": ["Couldn't read this folder's saved decisions"]
 			}
 		},
 		{

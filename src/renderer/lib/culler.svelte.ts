@@ -1,6 +1,7 @@
 import { toast } from 'svelte-sonner';
 import { newlyUnlocked, type Achievement, type Metrics } from '../../shared/achievements.ts';
 import { fromColumns } from '../../shared/decision-columns.ts';
+import { moveFailure } from '../../shared/move-errors.ts';
 import type { Paint } from '../../shared/harness.ts';
 import { filterItems, resumeCursor, Session } from '../../shared/session.ts';
 import { applyChanges, mergeItems } from '../../shared/pairing.ts';
@@ -183,7 +184,7 @@ export class Culler {
 		}
 		const { folder } = result;
 		if (folder.setAside) {
-			toast("This folder's saved decisions couldn't be read, so they were set aside.");
+			toast("Couldn't read this folder's saved decisions, so it's starting fresh.");
 		}
 		this.#others = noOthers;
 		this.#otherStats = undefined;
@@ -389,7 +390,7 @@ export class Culler {
 		const unsaved = this.session.peek(id);
 		this.api.decide(path, id, record).catch(() => {
 			if (this.folderPath !== path || !this.session.takeBack(id, unsaved, before)) return;
-			toast.error("Couldn't save a decision, so it was taken back");
+			toast.error("Couldn't save that decision. Try again.");
 		});
 	}
 
@@ -466,7 +467,7 @@ export class Culler {
 		} catch (error) {
 			this.move = undefined;
 			toast.error(back ? "Couldn't undo the move" : "Couldn't move the photos", {
-				description: error instanceof Error ? error.message : String(error)
+				description: moveFailure(error)
 			});
 		} finally {
 			off();

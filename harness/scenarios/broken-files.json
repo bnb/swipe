@@ -37,7 +37,7 @@
 			"expect": {
 				"current": "a_broken",
 				"displayState": "error",
-				"text": ["Can't show A_BROKEN.JPG"]
+				"text": ["Can't read A_BROKEN.JPG"]
 			}
 		},
 		{
@@ -45,7 +45,7 @@
 			"expect": {
 				"current": "b_locked",
 				"displayState": "error",
-				"text": ["Can't show B_LOCKED.JPG"]
+				"text": ["Can't read B_LOCKED.JPG"]
 			}
 		},
 		{

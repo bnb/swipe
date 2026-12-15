@@ -36,7 +36,7 @@ export const FolderError: Story = {
 	name: 'Error',
 	args: {
 		title: "Can't open Card 2",
-		detail: 'No permission to read it',
+		detail: "swipe isn't allowed to read this folder. Check its permissions.",
 		actions: [{ label: 'Open another folder', keys: '⌘O', onclick: noop }]
 	}
 };
