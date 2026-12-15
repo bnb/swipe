@@ -570,8 +570,7 @@ async function placeFile(
 /** Each photo's steps, by its index in the batch, in one pass over a log of any length. */
 function byMove(events: readonly JournalEvent[]): Map<number, JournalEvent[]> {
 	const steps = new Map<number, JournalEvent[]>();
-	for (const event of events) {
-		if (!('move' in event)) continue;
+	for (const event of events.filter((step) => 'move' in step)) {
 		const mine = steps.get(event.move);
 		if (mine) mine.push(event);
 		else steps.set(event.move, [event]);
