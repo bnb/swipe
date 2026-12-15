@@ -1,5 +1,5 @@
 import { fc, it } from '@fast-check/vitest';
-import { describe, expect } from 'vitest';
+import { assert, describe, expect } from 'vitest';
 import { Layers } from './layers.ts';
 
 describe('Layers', () => {
@@ -8,6 +8,7 @@ describe('Layers', () => {
 		const layers = new Layers<string>(3);
 		layers.show('p1');
 		const [ahead] = layers.ahead(['p2', 'p0']);
+		assert(ahead);
 
 		// Act
 		const next = layers.show('p2', ['p3', 'p1']);

@@ -17,7 +17,7 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, assert, beforeEach, describe, expect, it } from 'vitest';
 import { defaultMoveFolders, planMoves } from '../shared/move-plan.ts';
 import type { Decision, DecisionRecord } from '../shared/types.ts';
 import { listFiles, listItems } from './index/list.ts';
@@ -165,7 +165,9 @@ describe('runBatch', () => {
 			renamed(before, { 'DSC_1.JPG': 'super/DSC_1.JPG', 'DSC_1.NEF': 'super/DSC_1.NEF' }).hash
 		);
 		// utimes takes seconds as a float, so the copy keeps the time to the microsecond, not the nanosecond.
-		expect(after.mtime['super/DSC_1.NEF']).toBeCloseTo(before.mtime['DSC_1.NEF'], 0);
+		const original = before.mtime['DSC_1.NEF'];
+		assert(original !== undefined);
+		expect(after.mtime['super/DSC_1.NEF']).toBeCloseTo(original, 0);
 	});
 
 	it('should throw away a copy that does not match and keep the original', async () => {
@@ -181,7 +183,7 @@ describe('runBatch', () => {
 		const outcome = await move({ dsc_1: 'hot' }, badDisk);
 
 		// Assert
-		expect(outcome.failed[0].reason).toBe("The copy didn't match the original");
+		expect(outcome.failed[0]?.reason).toBe("The copy didn't match the original");
 		expect(await hashes()).toEqual(before);
 	});
 
@@ -197,7 +199,7 @@ describe('runBatch', () => {
 		);
 
 		// Assert
-		expect(outcome.failed[0].reason).toBe('No permission to move it');
+		expect(outcome.failed[0]?.reason).toBe('No permission to move it');
 		expect(await readFile(join(root, 'DSC_1.JPG'), 'utf8')).toBe('jpeg');
 	});
 
@@ -820,6 +822,7 @@ describe('recover', () => {
 
 		// Act
 		const [result] = await recover(journals);
+		assert(result);
 
 		// Assert
 		expect(result.back.map((entry) => entry.id)).toEqual(['dsc_1']);
@@ -841,6 +844,7 @@ describe('recover', () => {
 
 		// Act
 		const [result] = await recover(journals);
+		assert(result);
 
 		// Assert
 		expect(result.forward.map((entry) => entry.id)).toEqual(['dsc_1']);
@@ -863,6 +867,7 @@ describe('recover', () => {
 
 		// Act
 		const [result] = await recover(journals);
+		assert(result);
 
 		// Assert
 		expect(result.forward).toEqual([]);
@@ -957,6 +962,7 @@ describe('recover', () => {
 
 		// Act
 		const [result] = await recover(journals);
+		assert(result);
 
 		// Assert
 		expect(result.back.map((entry) => entry.id)).toEqual(['dsc_1']);
@@ -1070,7 +1076,9 @@ describe('recover', () => {
 		// Arrange
 		await files({ 'DSC_1.JPG': 'jpeg' });
 		await move({ dsc_1: 'hot' });
-		const [{ journal }] = await Journal.load(journals);
+		const [loaded] = await Journal.load(journals);
+		assert(loaded);
+		const { journal } = loaded;
 		await writeFile(join(journals, `${journal.batch.id}.log`), '{"move":0,"comm', { flag: 'a' });
 
 		// Act
