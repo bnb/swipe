@@ -1,3 +1,5 @@
+import { readdir, rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { ForgeConfig } from '@electron-forge/shared-types';
 import { MakerSquirrel } from '@electron-forge/maker-squirrel';
 import { MakerZIP } from '@electron-forge/maker-zip';
@@ -6,10 +8,39 @@ import { MakerRpm } from '@electron-forge/maker-rpm';
 import { VitePlugin } from '@electron-forge/plugin-vite';
 import { FusesPlugin } from '@electron-forge/plugin-fuses';
 import { FuseV1Options, FuseVersion } from '@electron/fuses';
+import { MakerAppImage } from '@reforged/maker-appimage';
+import packageJson from './package.json' with { type: 'json' };
+
+// The app identity here is locked by build/identity.json (test/identity.spec.ts): a changed
+// bundle id or name would leave earlier installs and their data behind.
+
+const linuxOptions = {
+	bin: 'swipe',
+	// Forge's deb and rpm types take only main categories, so no Photography.
+	categories: ['Graphics' as const]
+};
+// Lists swipe under Open With for folders in a file manager. The AppImage maker types MIME types
+// as IANA ones only, which inode/directory isn't, so it takes linuxOptions alone.
+const packageOptions = { ...linuxOptions, mimeType: ['inode/directory'] };
+
+/** Deletes the source maps from a packaged copy. Nothing at runtime reads them, and they'd be most of the asar. */
+export async function stripSourceMaps(buildPath: string): Promise<void> {
+	const built = join(buildPath, '.vite');
+	for (const file of await readdir(built, { recursive: true })) {
+		if (file.endsWith('.map')) await rm(join(built, file));
+	}
+}
 
 const config: ForgeConfig = {
+	hooks: {
+		// The maps stay in the project's own .vite/ for reading packaged stack traces.
+		packageAfterCopy: (_config, buildPath) => stripSourceMaps(buildPath)
+	},
 	packagerConfig: {
 		asar: true,
+		executableName: 'swipe',
+		appBundleId: 'im.bnb.swipe',
+		appCategoryType: 'public.app-category.photography',
 		// Perl can't run exiftool from inside the asar, so it ships beside it as a resource.
 		extraResource: [
 			process.platform === 'win32'
@@ -18,7 +49,18 @@ const config: ForgeConfig = {
 		]
 	},
 	rebuildConfig: {},
-	makers: [new MakerSquirrel({}), new MakerZIP({}, ['darwin']), new MakerRpm({}), new MakerDeb({})],
+	makers: [
+		new MakerSquirrel((arch: string) => ({
+			name: 'swipe',
+			exe: 'swipe.exe',
+			noMsi: true,
+			setupExe: `swipe-${packageJson.version}-win32-${arch}-setup.exe`
+		})),
+		new MakerZIP({}, ['darwin']),
+		new MakerRpm({ options: packageOptions }),
+		new MakerDeb({ options: packageOptions }),
+		new MakerAppImage({ options: linuxOptions })
+	],
 	plugins: [
 		new VitePlugin({
 			// `build` can specify multiple entry builds, which can be Main process, Preload scripts, Worker process, etc.

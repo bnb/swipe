@@ -219,9 +219,6 @@ importers:
       '@electron-forge/maker-zip':
         specifier: ^8.0.1
         version: 8.0.1
-      '@electron-forge/plugin-auto-unpack-natives':
-        specifier: ^8.0.1
-        version: 8.0.1
       '@electron-forge/plugin-fuses':
         specifier: ^8.0.1
         version: 8.0.1(@electron/fuses@2.1.3)
@@ -243,6 +240,9 @@ importers:
       '@playwright/test':
         specifier: ^1.65.2
         version: 1.65.2
+      '@reforged/maker-appimage':
+        specifier: ^6.0.0
+        version: 6.0.0
       '@storybook/addon-a11y':
         specifier: ^11.0.3
         version: 11.0.3(storybook@11.0.3(react@19.3.1))
@@ -393,10 +393,6 @@ packages:
 
   '@electron-forge/multi-logger@8.0.1':
     resolution: {integrity: sha512-cgYcETMtlkcYiMC8YcaaW8jFDmVZ6mbNBL0Yi0ekjoOjcBecJS/uy7+9GvM9DWq3Ie5YCfe4+AWuVR3HF56/sQ==}
-    engines: {node: '>= 22.13.0'}
-
-  '@electron-forge/plugin-auto-unpack-natives@8.0.1':
-    resolution: {integrity: sha512-ZdODnSqdwkkk8anu/lMDxuIJwCvKA+OaRuOesFbCTdgdRObMv1NsYZ4BpfTZLIGzs4kaG2hb/fnK3p1xYVbETg==}
     engines: {node: '>= 22.13.0'}
 
   '@electron-forge/plugin-base@8.0.1':
@@ -1354,6 +1350,13 @@ packages:
     engines: {node: '>=20'}
     hasBin: true
 
+  '@reforged/maker-appimage@6.0.0':
+    resolution: {integrity: sha512-2fdlJWV1RUh0+2kuVzi+0T2DnOUO/MHes45+dQThoarl5pD7LntvMG7IFJGW2qnjXnKOf1eZM56JnOuo1mXZLg==}
+    engines: {node: '>=20.12.0'}
+
+  '@reforged/maker-types@2.2.0':
+    resolution: {integrity: sha512-14B5Tu6fG2AWgH+bdsfJaQkAi8Bc7YC8GmMuNEWCJupU9IhvKHrdte3GAncBYO10yqSbsQx7Pi9xpyveJ5vL+Q==}
+
   '@rolldown/binding-android-arm-eabi@1.3.4':
     resolution: {integrity: sha512-xCW8CkL/ualx/SbYqeG9iK87lJCZGDQ0soE+kaORJ0Bd+pHALyE4qK7BStmEAyYWLEzZ3/biSIpA6/7GDFvzIg==}
     engines: {node: ^20.19.0 || >=22.12.0}
@@ -1457,6 +1460,9 @@ packages:
 
   '@rolldown/pluginutils@1.1.1':
     resolution: {integrity: sha512-glFIJDvLNDtJhT9qrMFWLPbvS+skxgt4L0K8Ei2YtnhPysAJnsI7nyxSJxKj4ADeKX0OLjC4ntRkwpLOoS3rwA==}
+
+  '@spacingbat3/lss@1.2.0':
+    resolution: {integrity: sha512-aywhxHNb6l7COooF3m439eT/6QN8E/RSl5IVboSKthMHcp0GlZYMSoS7546rqDLmFRxTD8f1tu/NIS9vtDwYAg==}
 
   '@storybook/addon-a11y@11.0.3':
     resolution: {integrity: sha512-RgBHW0Sv63Gng7mEtjSLgwT0+ADgdMXDy8xS3OIM7ThVLH123WwxaggUniypc5NGLwwJJ5ur/fTbOnt5C+2YiQ==}
@@ -3105,13 +3111,6 @@ snapshots:
       - supports-color
       - utf-8-validate
 
-  '@electron-forge/plugin-auto-unpack-natives@8.0.1':
-    dependencies:
-      '@electron-forge/plugin-base': 8.0.1
-      '@electron-forge/shared-types': 8.0.1
-    transitivePeerDependencies:
-      - supports-color
-
   '@electron-forge/plugin-base@8.0.1':
     dependencies:
       '@electron-forge/shared-types': 8.0.1
@@ -3772,6 +3771,17 @@ snapshots:
     dependencies:
       playwright: 1.65.2
 
+  '@reforged/maker-appimage@6.0.0':
+    dependencies:
+      '@electron-forge/maker-base': 8.0.1
+      '@reforged/maker-types': 2.2.0
+      '@spacingbat3/lss': 1.2.0
+      semver: 7.8.6
+    transitivePeerDependencies:
+      - supports-color
+
+  '@reforged/maker-types@2.2.0': {}
+
   '@rolldown/binding-android-arm-eabi@1.3.4':
     optional: true
 
@@ -3823,6 +3833,8 @@ snapshots:
     optional: true
 
   '@rolldown/pluginutils@1.1.1': {}
+
+  '@spacingbat3/lss@1.2.0': {}
 
   '@storybook/addon-a11y@11.0.3(storybook@11.0.3(react@19.3.1))':
     dependencies:
