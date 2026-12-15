@@ -5,7 +5,7 @@ import { on, type EventEmitter } from 'node:events';
 import { Pairer } from '../../shared/pairing.ts';
 import type { Item, ItemChanges } from '../../shared/types.ts';
 import { walk } from './list.ts';
-import { FolderWatch } from './watch.ts';
+import { FolderWatch, type WatchSeams } from './watch.ts';
 
 export type IndexRequest =
 	/** List a folder, then watch it. A newer folder stops the one before. */
@@ -29,7 +29,8 @@ export type IndexReply =
  * Only one folder is open at a time, so a newer request stops the one before it.
  */
 export function answerer(
-	post: (reply: IndexReply) => void
+	post: (reply: IndexReply) => void,
+	seams?: WatchSeams
 ): (request: IndexRequest) => Promise<void> {
 	let latest = 0;
 	let watching: FolderWatch | undefined;
@@ -51,7 +52,8 @@ export function answerer(
 				request.root,
 				pairer,
 				(changes, heardAt) => post({ id, changes, heardAt }),
-				(error) => post({ id, failed: error.message })
+				(error) => post({ id, failed: error.message }),
+				seams
 			);
 			watching = watch;
 			post({ id, watching: true });

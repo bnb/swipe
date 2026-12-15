@@ -1,7 +1,7 @@
 // Watching the open folder from the index process: one recursive `fs.watch` (FSEvents on macOS,
 // ReadDirectoryChangesW on Windows), which needs no walk of its own. Each path it reports is
 // looked at once, fed to the pairer, and only the photos that changed go out.
-import { watch, type FSWatcher } from 'node:fs';
+import { watch } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -13,6 +13,23 @@ import { packageExtensions, walk } from './list.ts';
 export const gatherMs = 50;
 /** How long a new file's size and time must hold, so a copy under way isn't read half done. */
 export const settleMs = 150;
+
+/**
+ * Node's `fs.watch` as FolderWatch calls it. Tests pass one they drive instead: on a busy Mac,
+ * FSEvents can take seconds to start listening and seconds more to deliver each change.
+ */
+export type StartWatch = (
+	root: string,
+	options: { recursive: true },
+	listener: (event: string, name: string | null) => void
+) => { close(): void; on(event: 'error', listener: (error: Error) => void): unknown };
+
+/** What FolderWatch uses to hear changes and to wait for new files to settle; tests drive both. */
+export interface WatchSeams {
+	startWatch?: StartWatch;
+	/** Waits between a new file's two size checks: `settleMs` in the app. */
+	settle?: () => Promise<unknown>;
+}
 
 /**
  * Skipped as the listing skips them: hidden files and folders, and app libraries. A rename out of
@@ -28,7 +45,8 @@ export class FolderWatch {
 	readonly #root: string;
 	readonly #pairer: Pairer;
 	readonly #post: (changes: ItemChanges, heardAt?: number) => void;
-	readonly #watcher: FSWatcher;
+	readonly #watcher: ReturnType<StartWatch>;
+	readonly #settle: () => Promise<unknown>;
 	/** Paths reported since they were last looked at, with when each was first heard of. */
 	#reported = new Map<string, number>();
 	#gathering: ReturnType<typeof setTimeout> | undefined;
@@ -44,12 +62,14 @@ export class FolderWatch {
 		root: string,
 		pairer: Pairer,
 		post: (changes: ItemChanges, heardAt?: number) => void,
-		failed: (error: Error) => void
+		failed: (error: Error) => void,
+		{ startWatch = watch, settle = () => sleep(settleMs) }: WatchSeams = {}
 	) {
 		this.#root = root;
+		this.#settle = settle;
 		this.#pairer = pairer;
 		this.#post = post;
-		this.#watcher = watch(root, { recursive: true }, (_event, name) => {
+		this.#watcher = startWatch(root, { recursive: true }, (_event, name) => {
 			const path = name?.replaceAll(sep, '/');
 			if (path === undefined || skipped(path)) return;
 			if (!this.#reported.has(path)) this.#reported.set(path, Date.now());
@@ -150,7 +170,7 @@ export class FolderWatch {
 				)
 			);
 		const before = await sizes();
-		await sleep(settleMs);
+		await this.#settle();
 		const after = await sizes();
 		const writing = paths.filter((_, index) => after[index] !== before[index]);
 		for (const path of writing)
