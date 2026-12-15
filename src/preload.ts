@@ -23,6 +23,14 @@ function progress(channel: string): SwipeApi['onMoveProgress'] {
 	};
 }
 
+// The preload runs in the page's renderer, but is type-checked with main, which has no DOM types.
+declare const window: {
+	addEventListener(
+		type: 'message',
+		listener: (event: { source: unknown; data: unknown; ports: readonly MessagePort[] }) => void
+	): void;
+};
+
 // Each decode worker's channel to the index process goes to main from here. Ports can't cross the
 // context bridge, so the page posts them to its own window.
 window.addEventListener('message', (event) => {
