@@ -49,7 +49,7 @@
 			"label": "the fresh start sticks",
 			"expect": {
 				"decided": 1,
-				"notText": ["couldn't be read"]
+				"notText": ["Couldn't read this folder's saved decisions"]
 			}
 		}
 	]
