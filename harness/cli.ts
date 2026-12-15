@@ -79,6 +79,8 @@ async function drive(): Promise<void> {
 
 	for await (const line of createInterface({ input: process.stdin })) {
 		const [name = '', ...args] = line.trim().split(/\s+/);
+		// A missing key name gets Playwright's own unknown-key error back.
+		const [keyName = ''] = args;
 		if (!name) continue;
 		try {
 			let extra: Record<string, unknown> = {};
@@ -99,9 +101,9 @@ async function drive(): Promise<void> {
 				if (!openFolder) throw new Error('no folder given and no fixture made yet');
 				await session.open(openFolder);
 			} else if (name === 'key')
-				await session.key(args[0], Number(args[1] ?? 1), Number(args[2] ?? 0));
-			else if (name === 'hold') await session.hold(args[0]);
-			else if (name === 'release') await session.release(args[0]);
+				await session.key(keyName, Number(args[1] ?? 1), Number(args[2] ?? 0));
+			else if (name === 'hold') await session.hold(keyName);
+			else if (name === 'release') await session.release(keyName);
 			else if (name === 'export') extra = { toast: await session.exportRatings() };
 			else if (name === 'move') extra = { result: await session.move() };
 			else if (name === 'undo-move') extra = { result: await session.undoMove() };

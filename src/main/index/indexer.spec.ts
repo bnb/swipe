@@ -1,7 +1,7 @@
 import { cp, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, assert, beforeAll, describe, expect, it } from 'vitest';
 import type { ItemChanges } from '../../shared/types.ts';
 import { writeFixture } from '../../../test/fixtures/generate.ts';
 import { LocalIndexProcess } from '../../../test/index-process.ts';
@@ -56,6 +56,7 @@ describe('Indexer.list', () => {
 		const earlier = ids(indexer.list(card, recorder()));
 		const later = ids(indexer.list(join(dir, 'other'), recorder()));
 		const [first, second] = child.requests;
+		assert(first && second);
 
 		// Act
 		child.emit('message', { id: second.id, items: [{ id: 'other', name: 'OTHER' }] });
@@ -92,6 +93,7 @@ describe('Indexer watching', () => {
 		void ids(indexer.list(card, recorder()));
 		void ids(indexer.list(card, watch));
 		const [first, second] = child.requests;
+		assert(first && second);
 		const changes = { added: [], removed: ['dsc00001'], changed: [] };
 
 		// Act
@@ -128,6 +130,7 @@ describe('Indexer watching', () => {
 		const watch = recorder();
 		void ids(indexer.list(card, watch));
 		const [request] = child.requests;
+		assert(request);
 
 		// Act
 		indexer.stop();

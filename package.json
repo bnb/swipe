@@ -19,7 +19,7 @@
     "storybook": "storybook dev -p 6006",
     "dev": "electron-forge start",
     "format": "oxfmt",
-    "check:types": "svelte-check --tsconfig ./tsconfig.json",
+    "check:types": "svelte-check --tsconfig ./tsconfig.web.json && svelte-check --tsconfig ./tsconfig.test.json && tsc -p tsconfig.node.json",
     "test": "vitest run --coverage",
     "check": "oxfmt --check && oxlint && pnpm check:types && pnpm test"
   },

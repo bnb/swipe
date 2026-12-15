@@ -2,7 +2,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, assert, beforeAll, describe, expect, it } from 'vitest';
 import { writeFixture } from '../../test/fixtures/generate.ts';
 import { testExifTool } from '../../test/exiftool.ts';
 import { PreviewCache } from './cache.ts';
@@ -130,6 +130,7 @@ describe('Folder.applyChanges', () => {
 		const items = await listItems(photos);
 		const own = new Folder(photos, items, deps);
 		const [gone] = items;
+		assert(gone);
 		const came = { id: 'new', name: 'NEW', jpeg: 'NEW.JPG' };
 
 		// Act

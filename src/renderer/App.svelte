@@ -18,7 +18,6 @@
 
 	let { culler }: { culler: Culler } = $props();
 
-	const api = window.swipe;
 	const filters: Filter[] = ['all', 'undecided', 'super', 'hot', 'not'];
 	const modLabel = navigator.userAgent.includes('Mac') ? '⌘' : 'Ctrl+';
 
@@ -69,18 +68,20 @@
 		if (culler.confirmExport || culler.move) return;
 		const mod = event.metaKey || event.ctrlKey;
 		const key = event.key.toLowerCase();
+		const filter = /^[1-5]$/.test(key) ? filters[Number(key) - 1] : undefined;
+		const decision = decisionKeys[event.key];
 		if (mod && key === 'o') run('open');
 		else if (mod && key === 'e') run('export');
 		else if (mod && event.shiftKey && key === 'm') run('move');
-		else if (mod && /^[1-5]$/.test(key)) culler.setFilter(filters[Number(key) - 1]);
+		else if (mod && filter) culler.setFilter(filter);
 		else if (mod || event.altKey) return;
 		else if (key === 'escape') {
 			culler.showStats = false;
 			culler.showInfo = false;
 		} else if (key === 's') void toggleStats();
 		else if (culler.showStats) return;
-		else if (event.key in decisionKeys) {
-			if (!event.repeat) culler.choose(decisionKeys[event.key], event.timeStamp);
+		else if (decision) {
+			if (!event.repeat) culler.choose(decision, event.timeStamp);
 		} else if (key === ' ') {
 			if (!event.repeat) culler.holdRaw(true, event.timeStamp);
 		} else if (key === 'i') culler.showInfo = !culler.showInfo;
@@ -97,19 +98,19 @@
 		event.preventDefault();
 		dragging = false;
 		const file = event.dataTransfer?.files[0];
-		if (file) void culler.open(api.pathForFile(file));
+		if (file) void culler.open(culler.api.pathForFile(file));
 	}
 
 	async function showNotices() {
-		for (const notice of await api.notices()) toast(notice.message);
+		for (const notice of await culler.api.notices()) toast(notice.message);
 	}
 
 	onMount(() => {
-		if (api.harness) exposeHarness(culler);
-		const offMenu = api.onMenu(run);
-		const offOpen = api.onOpenPath((path) => void culler.open(path));
-		const offChanged = api.onFolderChanged((changes) => culler.folderChanged(changes));
-		const offItems = api.onFolderItems((batch) => culler.folderItems(batch));
+		if (culler.api.harness) exposeHarness(culler);
+		const offMenu = culler.api.onMenu(run);
+		const offOpen = culler.api.onOpenPath((path) => void culler.open(path));
+		const offChanged = culler.api.onFolderChanged((changes) => culler.folderChanged(changes));
+		const offItems = culler.api.onFolderItems((batch) => culler.folderItems(batch));
 		void showNotices();
 		return () => {
 			offMenu();

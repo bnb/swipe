@@ -16,7 +16,7 @@ import {
 import type { FileHandle } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { beforeEach, describe, expect, vi } from 'vitest';
+import { assert, beforeEach, describe, expect, vi } from 'vitest';
 import { defaultMoveFolders } from '../shared/move-plan.ts';
 import { defaultPrefetch } from '../shared/prefetch.ts';
 import type { Decision, DecisionRecord, Decisions } from '../shared/types.ts';
@@ -89,8 +89,8 @@ describe('Store.setDecision', () => {
 		const b = await reopened.folder('/photos/b');
 
 		// Assert
-		expect(a.decisions.dsc_1.decision).toBe('super');
-		expect(b.decisions.dsc_1.decision).toBe('not');
+		expect(a.decisions.dsc_1?.decision).toBe('super');
+		expect(b.decisions.dsc_1?.decision).toBe('not');
 	});
 
 	it('should forget a decision set to null', async () => {
@@ -116,6 +116,7 @@ describe('Store.setDecision', () => {
 
 		// Assert
 		const [data] = await store.allFolders();
+		assert(data);
 		expect(Object.keys(data.decisions)).toHaveLength(50);
 	});
 
@@ -162,7 +163,7 @@ describe('Store.addMeta', () => {
 		await store.addMeta('/p', 'dsc_1', 1, { camera: 'NIKON Z 6' });
 
 		// Assert
-		expect((await store.folder('/p')).decisions.dsc_1.meta).toEqual({ camera: 'NIKON Z 6' });
+		expect((await store.folder('/p')).decisions.dsc_1?.meta).toEqual({ camera: 'NIKON Z 6' });
 	});
 
 	it('should leave a decision taken back or made again since alone', async () => {
@@ -186,6 +187,7 @@ describe('Store.folder', () => {
 		await first.setDecision('/photos/a', 'x', record('hot'));
 		await first.close();
 		const [file] = await readdir(join(dir, 'folders'));
+		assert(file);
 		await writeFile(join(dir, 'folders', file), '{"decisions": {"x": ');
 
 		// Act
@@ -205,6 +207,7 @@ describe('Store.folder', () => {
 		await first.close();
 		const folders = join(dir, 'folders');
 		const [file] = await readdir(folders);
+		assert(file);
 		await writeFile(join(folders, file), 'garbage');
 		await chmod(folders, 0o555);
 
@@ -307,6 +310,7 @@ describe('Store.allFolders', () => {
 		await store.setDecision('/photos/a', 'x', record('hot'));
 		await store.close();
 		const [file] = await readdir(join(dir, 'folders'));
+		assert(file);
 		await copyFile(join(dir, 'folders', file), join(dir, 'folders', `${file}.3821974`));
 
 		// Act

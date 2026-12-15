@@ -31,6 +31,50 @@
 			}
 		},
 		{
+			// Shared code runs in main and the window, and its tests run under plain Node.
+			"files": ["src/shared/**"],
+			"rules": {
+				"no-restricted-imports": [
+					"error",
+					{
+						"paths": [{ "name": "electron", "message": "src/shared must not import electron." }],
+						"patterns": [
+							{ "group": ["electron/*"], "message": "src/shared must not import electron." }
+						]
+					}
+				]
+			}
+		},
+		{
+			// The window reaches main only through the SwipeApi that main.ts reads and hands to the Culler.
+			"files": ["src/renderer/**"],
+			"rules": {
+				"no-restricted-imports": [
+					"error",
+					{
+						"paths": [
+							{ "name": "electron", "message": "The window talks to main through SwipeApi." }
+						],
+						"patterns": [
+							{ "group": ["electron/*"], "message": "The window talks to main through SwipeApi." }
+						]
+					}
+				],
+				"no-restricted-properties": [
+					"error",
+					{
+						"object": "window",
+						"property": "swipe",
+						"message": "Use the SwipeApi main.ts hands the Culler (culler.api)."
+					}
+				]
+			}
+		},
+		{
+			"files": ["src/renderer/main.ts"],
+			"rules": { "no-restricted-properties": "off" }
+		},
+		{
 			"files": ["**/*.spec.ts"],
 			"rules": {
 				"unicorn/consistent-function-scoping": "off",

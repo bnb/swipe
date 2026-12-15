@@ -1,0 +1,10 @@
+{
+	// Main, preload, shared logic and build configs: Node, no DOM.
+	"extends": "./tsconfig.base.json",
+	"compilerOptions": {
+		"lib": ["ES2024"],
+		"types": ["node", "@electron-forge/plugin-vite/forge-vite-env"]
+	},
+	"include": ["src/main", "src/preload.ts", "src/shared", "*.mts"],
+	"exclude": ["**/*.spec.ts"]
+}

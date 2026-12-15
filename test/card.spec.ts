@@ -38,9 +38,9 @@ describe('cardFiles', () => {
 		const card = cardFiles({ count: 2500, layout: 'raw', perFolder: 1000 }, 15);
 
 		// Assert
-		expect(card[0].name).toBe('DCIM/100MSDCF/DSC00001.ARW');
-		expect(card[999].name).toBe('DCIM/100MSDCF/DSC01000.ARW');
-		expect(card[1000].name).toBe('DCIM/101MSDCF/DSC01001.ARW');
+		expect(card[0]?.name).toBe('DCIM/100MSDCF/DSC00001.ARW');
+		expect(card[999]?.name).toBe('DCIM/100MSDCF/DSC01000.ARW');
+		expect(card[1000]?.name).toBe('DCIM/101MSDCF/DSC01001.ARW');
 		expect(card.at(-1)?.name).toBe('DCIM/102MSDCF/DSC02500.ARW');
 		expect(new Set(card.map((file) => file.source))).toEqual(
 			new Set(Array.from({ length: 15 }, (_, index) => index))

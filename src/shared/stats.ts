@@ -165,8 +165,11 @@ export function computeStats(records: DecisionRecord[]): Stats {
  * to measure a rate; fewer give 0.
  */
 export function pace(timestamps: number[]): number {
-	if (timestamps.length < 2) return 0;
-	const span = timestamps[timestamps.length - 1] - timestamps[0];
+	const [first] = timestamps;
+	const last = timestamps.at(-1);
+	if (first === undefined || last === undefined) return 0;
+	// One decision spans 0 ms, so it gives 0 here too.
+	const span = last - first;
 	if (span <= 0) return 0;
 	return ((timestamps.length - 1) / span) * 60_000;
 }

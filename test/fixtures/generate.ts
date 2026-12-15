@@ -5,6 +5,7 @@ import { chmod, mkdir, readdir, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { ExifTool, type WriteTags } from 'exiftool-vendored';
 import sharp from 'sharp';
+import { elementAt } from '../../src/shared/element-at.ts';
 import { jpegExtensions, rawExtensions } from '../../src/shared/pairing.ts';
 import { cloneFile } from './clone.ts';
 import { buildTiffRaw } from './tiff-raw.ts';
@@ -163,7 +164,7 @@ async function writeCard(dir: string, card: CardSpec): Promise<void> {
 		await Promise.all(
 			files
 				.slice(start, start + 256)
-				.map((file) => cloneFile(sources[file.source][file.kind], join(dir, file.name)))
+				.map((file) => cloneFile(elementAt(sources, file.source)[file.kind], join(dir, file.name)))
 		);
 	}
 }
