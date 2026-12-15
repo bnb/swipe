@@ -70,7 +70,7 @@ export class Culler {
 	/** The move dialog's state: a plan to confirm, progress, or what happened. */
 	move = $state.raw<
 		| { step: 'plan'; preview: MovePreview }
-		| { step: 'moving'; done: number; total: number }
+		| { step: 'moving'; done: number; total: number; undo: boolean }
 		| { step: 'result'; result: MoveResult; undo: boolean }
 		| undefined
 	>();
@@ -455,9 +455,9 @@ export class Culler {
 	async runMove(back = false): Promise<void> {
 		const path = this.folderPath;
 		if (!path) return;
-		this.move = { step: 'moving', done: 0, total: 0 };
+		this.move = { step: 'moving', done: 0, total: 0, undo: back };
 		const off = this.api.onMoveProgress((done, total) => {
-			if (this.move?.step === 'moving') this.move = { step: 'moving', done, total };
+			if (this.move?.step === 'moving') this.move = { step: 'moving', done, total, undo: back };
 		});
 		try {
 			const result = await (back ? this.api.undoMove(path) : this.api.move(path));

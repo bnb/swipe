@@ -223,7 +223,9 @@
 				"decisions": {
 					"dsc_0005": "not"
 				},
-				"screen": "done"
+				"screen": "done",
+				"text": ["⇧⌘M"],
+				"aria": ["button \"Move into folders\"", "button \"Export ratings\"", "button \"Stats\""]
 			}
 		},
 		{

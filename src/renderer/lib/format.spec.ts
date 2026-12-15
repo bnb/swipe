@@ -6,6 +6,8 @@ import {
 	formatCaptured,
 	formatDuration,
 	formatPercent,
+	movingLabels,
+	shortcutLabel,
 	stayPutText,
 	windowTitle
 } from './format.ts';
@@ -43,6 +45,32 @@ describe('stayPutText', () => {
 		// Assert
 		expect(stayPutText(1, 0)).toBe('1 undecided photo stays put.');
 		expect(stayPutText(1, 2)).toBe('1 undecided photo and 2 already in place stay put.');
+	});
+});
+
+describe('shortcutLabel', () => {
+	it("should use the Mac's symbols, modifiers in Apple's order", () => {
+		// Assert
+		expect(shortcutLabel('Meta+Shift+M', true)).toBe('⇧⌘M');
+		expect(shortcutLabel('Meta+O', true)).toBe('⌘O');
+		expect(shortcutLabel('S', true)).toBe('S');
+	});
+
+	it('should spell out Ctrl and Shift elsewhere', () => {
+		// Assert
+		expect(shortcutLabel('Control+Shift+M', false)).toBe('Ctrl+Shift+M');
+		expect(shortcutLabel('Control+1', false)).toBe('Ctrl+1');
+	});
+});
+
+describe('movingLabels', () => {
+	it('should say whether photos are moving or going back', () => {
+		// Assert
+		expect(movingLabels(false)).toEqual({ title: 'Moving photos', progress: 'Photos moved' });
+		expect(movingLabels(true)).toEqual({
+			title: 'Putting photos back',
+			progress: 'Photos put back'
+		});
 	});
 });
 

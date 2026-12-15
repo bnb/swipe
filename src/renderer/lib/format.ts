@@ -30,6 +30,27 @@ export function stayPutText(undecided: number, inPlace: number): string | undefi
 	return `${parts.join(' and ')} ${undecided + inPlace === 1 ? 'stays' : 'stay'} put.`;
 }
 
+const macSymbols = { Control: '⌃', Alt: '⌥', Shift: '⇧', Meta: '⌘' };
+
+/**
+ * A shortcut as the platform shows it, from its aria-keyshortcuts form like "Meta+Shift+M":
+ * ⇧⌘M on a Mac, with the modifiers in Apple's order, and Ctrl+Shift+M elsewhere.
+ */
+export function shortcutLabel(shortcut: string, mac: boolean): string {
+	const keys = shortcut.split('+');
+	if (!mac) return keys.map((key) => (key === 'Control' ? 'Ctrl' : key)).join('+');
+	const symbols = Object.entries(macSymbols)
+		.filter(([name]) => keys.includes(name))
+		.map(([, symbol]) => symbol);
+	return [...symbols, keys.at(-1)].join('');
+}
+
+/** What the move dialog calls a move or undo under way: its title and its progress bar's name. */
+export const movingLabels = (undo: boolean) =>
+	undo
+		? { title: 'Putting photos back', progress: 'Photos put back' }
+		: { title: 'Moving photos', progress: 'Photos moved' };
+
 /** The window title, which screen readers and the Window menu read: the open folder's name first. */
 export const windowTitle = (folder: string | undefined): string =>
 	folder ? `${folder} - swipe` : 'swipe';

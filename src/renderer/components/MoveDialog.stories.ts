@@ -41,7 +41,9 @@ export const InvalidName: Story = {
 	args: { folders: { ...defaultMoveFolders, hot: 'hot/picks' } }
 };
 
-export const Moving: Story = { args: { state: { step: 'moving', done: 143, total: 399 } } };
+export const Moving: Story = {
+	args: { state: { step: 'moving', done: 143, total: 399, undo: false } }
+};
 
 export const Result: Story = {
 	args: {

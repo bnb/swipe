@@ -1,10 +1,12 @@
 <script lang="ts">
 	import { Button } from '$lib/components/ui/button/index.ts';
+	import { shortcutLabel } from '$lib/format.ts';
+	import { isMac } from '$lib/platform.ts';
 
 	export interface Action {
 		label: string;
 		onclick: () => void;
-		/** Shortcut shown next to the label. */
+		/** Shortcut shown next to the label, in aria-keyshortcuts form like "Meta+O". */
 		keys?: string;
 	}
 
@@ -29,9 +31,16 @@
 		{#if actions.length > 0}
 			<div class="mt-3 flex flex-wrap justify-center gap-2">
 				{#each actions as action, index (action.label)}
-					<Button variant={index === 0 ? 'default' : 'secondary'} onclick={action.onclick}>
+					<Button
+						variant={index === 0 ? 'default' : 'secondary'}
+						onclick={action.onclick}
+						aria-keyshortcuts={action.keys}
+					>
 						{action.label}
-						{#if action.keys}<kbd class="ml-1 font-sans text-xs font-normal">{action.keys}</kbd>{/if}
+						<!-- The shortcut is in aria-keyshortcuts, so the button's name stays just its label. -->
+						{#if action.keys}
+							<kbd class="ml-1 font-sans text-xs font-normal" aria-hidden="true">{shortcutLabel(action.keys, isMac)}</kbd>
+						{/if}
 					</Button>
 				{/each}
 			</div>

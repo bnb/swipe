@@ -10,11 +10,11 @@
 	import { Button } from '$lib/components/ui/button/index.ts';
 	import { Input } from '$lib/components/ui/input/index.ts';
 	import { Progress } from '$lib/components/ui/progress/index.ts';
-	import { decisionLabel, formatBytes, stayPutText } from '$lib/format.ts';
+	import { decisionLabel, formatBytes, movingLabels, stayPutText } from '$lib/format.ts';
 
 	type State =
 		| { step: 'plan'; preview: MovePreview }
-		| { step: 'moving'; done: number; total: number }
+		| { step: 'moving'; done: number; total: number; undo: boolean }
 		| { step: 'result'; result: MoveResult; undo: boolean };
 
 	let {
@@ -89,10 +89,10 @@
 			</Dialog.Footer>
 		{:else if state?.step === 'moving'}
 			<Dialog.Header>
-				<Dialog.Title>Moving</Dialog.Title>
+				<Dialog.Title>{movingLabels(state.undo).title}</Dialog.Title>
 				<Dialog.Description>{state.done} of {state.total || '…'}</Dialog.Description>
 			</Dialog.Header>
-			<Progress value={state.done} max={Math.max(1, state.total)} aria-label="Moved" />
+			<Progress value={state.done} max={Math.max(1, state.total)} aria-label={movingLabels(state.undo).progress} />
 		{:else if state?.step === 'result'}
 			<Dialog.Header>
 				<Dialog.Title>
