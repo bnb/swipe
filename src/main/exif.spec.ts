@@ -1,7 +1,13 @@
-import { BinaryField, type Tags } from 'exiftool-vendored';
 import { afterAll, describe, expect, it } from 'vitest';
 import { testExifTool } from '../../test/exiftool.ts';
-import { displaySize, ExifQueue, largestPreviewTag, toMeta, type ExifWork } from './exif.ts';
+import {
+	displaySize,
+	ExifQueue,
+	largestPreviewTag,
+	toMeta,
+	type ExifWork,
+	type ReadTags
+} from './exif.ts';
 
 const exiftool = testExifTool();
 
@@ -12,7 +18,7 @@ afterAll(async () => {
 describe('largestPreviewTag', () => {
 	it('should pick the embedded JPEG with the most bytes', () => {
 		// Arrange
-		const tags: Tags = {
+		const tags: ReadTags = {
 			ThumbnailImage: binary(9_000),
 			PreviewImage: binary(800_000),
 			JpgFromRaw: binary(4_000_000)
@@ -27,7 +33,7 @@ describe('largestPreviewTag', () => {
 
 	it('should pick the bigger preview whatever its tag name', () => {
 		// Arrange: some cameras keep a small JpgFromRaw and a full-size PreviewImage.
-		const tags: Tags = { JpgFromRaw: binary(200_000), PreviewImage: binary(3_000_000) };
+		const tags: ReadTags = { JpgFromRaw: binary(200_000), PreviewImage: binary(3_000_000) };
 
 		// Act
 		const tag = largestPreviewTag(tags);
@@ -106,7 +112,14 @@ describe('toMeta', () => {
 		expect(toMeta({ FocalLength: 'unknown' }).focalLength).toBeUndefined();
 	});
 
-	it('should keep a capture time exiftool could not parse as it was written', () => {
+	it('should give the capture time as ISO 8601, with its offset', () => {
+		// Assert
+		expect(toMeta({ DateTimeOriginal: '2026:12:04 08:50:13-05:00' }).capturedAt).toBe(
+			'2026-12-04T08:50:13-05:00'
+		);
+	});
+
+	it('should keep a capture time that is not a date as it was written', () => {
 		// Assert
 		expect(toMeta({ DateTimeOriginal: '0000:00:00 00:00:00' }).capturedAt).toBe(
 			'0000:00:00 00:00:00'
@@ -191,8 +204,9 @@ describe('ExifQueue', () => {
 
 // Helpers
 
-function binary(bytes: number): BinaryField {
-	return new BinaryField(bytes, `(Binary data ${bytes} bytes, use -b option to extract)`);
+/** A binary tag as exiftool prints it. */
+function binary(bytes: number): string {
+	return `(Binary data ${bytes} bytes, use -b option to extract)`;
 }
 
 /** A queue with one slot, held by a first call until `release`, recording what runs after. */

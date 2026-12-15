@@ -101,12 +101,72 @@ const previewTags = [
 	'ThumbnailImage'
 ] as const satisfies readonly PreviewTag[];
 
+/**
+ * The tags `readTags` asks for, as exiftool prints them: binary tags read
+ * "(Binary data 360898 bytes, use -b option to extract)", dates "2026:12:04 08:50:13-05:00".
+ */
+export interface ReadTags {
+	Make?: string;
+	Model?: string;
+	LensModel?: string;
+	LensID?: string;
+	Lens?: string;
+	FocalLength?: string;
+	FNumber?: number;
+	ExposureTime?: string | number;
+	ISO?: number;
+	DateTimeOriginal?: string;
+	ImageSize?: string;
+	ImageWidth?: number;
+	ImageHeight?: number;
+	Orientation?: number;
+	JpgFromRaw?: string;
+	PreviewImage?: string;
+	OtherImage?: string;
+	ThumbnailImage?: string;
+	errors?: string[];
+}
+
+/** What `toMeta` shows. */
+const metaTags = [
+	'Make',
+	'Model',
+	'LensModel',
+	'LensID',
+	'Lens',
+	'FocalLength',
+	'FNumber',
+	'ExposureTime',
+	'ISO',
+	'DateTimeOriginal',
+	'ImageSize',
+	'ImageWidth',
+	'ImageHeight'
+] as const;
+
+const tagArgs = [...metaTags, ...previewTags].map((tag) => `-${tag}`);
+
+/**
+ * Reads only the tags swipe uses, unparsed. `read` parses every tag a file has (260 in a Sony
+ * ARW), each date through luxon, on the main thread: 4.2 ms per ARW against 0.5 for these, and
+ * results landing together held main for 24 to 48 ms while a folder opened.
+ */
+export function readTags(
+	exiftool: ExifTool,
+	path: string,
+	fast: '-fast' | '-fast2'
+): Promise<ReadTags> {
+	// `#` asks for the number: 6, not "Rotate 90 CW". `readRaw` only accepts `Tags` shapes, which
+	// ReadTags narrows to the text exiftool prints.
+	return exiftool.readRaw<ReadTags & Tags>(path, { readArgs: [fast, ...tagArgs, '-Orientation#'] });
+}
+
 /** The embedded JPEG with the most bytes, which is the largest picture in every format we know. */
-export function largestPreviewTag(tags: Tags): (typeof previewTags)[number] | undefined {
+export function largestPreviewTag(tags: ReadTags): (typeof previewTags)[number] | undefined {
 	let best: { tag: (typeof previewTags)[number]; bytes: number } | undefined;
 	for (const tag of previewTags) {
-		const field: unknown = tags[tag];
-		if (!(field instanceof BinaryField)) continue;
+		const field = BinaryField.fromRawValue(tags[tag] ?? '');
+		if (!field) continue;
 		if (!best || field.bytes > best.bytes) best = { tag, bytes: field.bytes };
 	}
 	return best?.tag;
@@ -116,7 +176,7 @@ export function largestPreviewTag(tags: Tags): (typeof previewTags)[number] | un
  * Width and height as displayed, after EXIF orientation turns portraits upright. exiftool's
  * composite ImageSize comes first: in many RAWs ImageWidth describes a thumbnail, not the photo.
  */
-export function displaySize(tags: Tags): { width?: number; height?: number } {
+export function displaySize(tags: ReadTags): { width?: number; height?: number } {
 	const composite = /^(\d+)[x ](\d+)$/.exec(String(tags.ImageSize ?? ''));
 	const width = composite ? Number(composite[1]) : tags.ImageWidth;
 	const height = composite ? Number(composite[2]) : tags.ImageHeight;
@@ -134,12 +194,12 @@ function camera(make: string | undefined, model: string | undefined): string | u
 	return `${brand} ${model.trim()}`;
 }
 
-function capturedAt(value: ExifDateTime | string | undefined): string | undefined {
-	if (value instanceof ExifDateTime) return value.toISOString() ?? value.rawValue;
-	return value;
+/** ISO 8601, or as exiftool printed it when it isn't a date, like "0000:00:00 00:00:00". */
+function capturedAt(value: string | undefined): string | undefined {
+	return value === undefined ? undefined : (ExifDateTime.fromEXIF(value)?.toISOString() ?? value);
 }
 
-export function toMeta(tags: Tags): ItemMeta {
+export function toMeta(tags: ReadTags): ItemMeta {
 	const focal = tags.FocalLength === undefined ? Number.NaN : Number.parseFloat(tags.FocalLength);
 	return {
 		camera: camera(tags.Make, tags.Model),
