@@ -119,6 +119,26 @@ describe('toMeta', () => {
 		);
 	});
 
+	it('should place a capture time without an offset in the zone its offset tag gives', () => {
+		// Assert
+		expect(
+			toMeta({ DateTimeOriginal: '2026:12:04 08:50:13', OffsetTimeOriginal: '+09:00' }).capturedAt
+		).toBe('2026-12-04T08:50:13+09:00');
+	});
+
+	it("should take a zone from another capture time, unless it's UTC", () => {
+		// Arrange
+		const at = '2026:12:04 08:50:13';
+
+		// Assert
+		expect(toMeta({ DateTimeOriginal: at, CreateDate: `${at}+09:00` }).capturedAt).toBe(
+			'2026-12-04T08:50:13+09:00'
+		);
+		expect(toMeta({ DateTimeOriginal: at, CreateDate: `${at}+00:00` }).capturedAt).toBe(
+			'2026-12-04T08:50:13'
+		);
+	});
+
 	it('should keep a capture time that is not a date as it was written', () => {
 		// Assert
 		expect(toMeta({ DateTimeOriginal: '0000:00:00 00:00:00' }).capturedAt).toBe(

@@ -1,5 +1,16 @@
 import { availableParallelism } from 'node:os';
-import { BinaryField, ExifDateTime, ExifTool, type PreviewTag, type Tags } from 'exiftool-vendored';
+import {
+	BinaryField,
+	CapturedAtTagNames,
+	ExifDateTime,
+	ExifTool,
+	extractTzOffsetFromTags,
+	extractZone,
+	isUTC,
+	TimezoneOffsetTagnames,
+	type PreviewTag,
+	type Tags
+} from 'exiftool-vendored';
 import type { ItemMeta } from '../shared/types.ts';
 
 export function createExifTool(exiftoolPath: string): ExifTool {
@@ -105,7 +116,7 @@ const previewTags = [
  * The tags `readTags` asks for, as exiftool prints them: binary tags read
  * "(Binary data 360898 bytes, use -b option to extract)", dates "2026:12:04 08:50:13-05:00".
  */
-export interface ReadTags {
+export interface ReadTags extends ZoneTags {
 	Make?: string;
 	Model?: string;
 	LensModel?: string;
@@ -127,6 +138,14 @@ export interface ReadTags {
 	errors?: string[];
 }
 
+/**
+ * Where `read` finds a capture time's zone when DateTimeOriginal carries none: offset tags, then
+ * another capture time that has one.
+ */
+const zoneTags = [...TimezoneOffsetTagnames, 'DaylightSavings', ...CapturedAtTagNames] as const;
+
+type ZoneTags = Pick<Tags, (typeof zoneTags)[number]>;
+
 /** What `toMeta` shows. */
 const metaTags = [
 	'Make',
@@ -144,7 +163,7 @@ const metaTags = [
 	'ImageHeight'
 ] as const;
 
-const tagArgs = [...metaTags, ...previewTags].map((tag) => `-${tag}`);
+const tagArgs = [...new Set([...metaTags, ...previewTags, ...zoneTags])].map((tag) => `-${tag}`);
 
 /**
  * Reads only the tags swipe uses, unparsed. `read` parses every tag a file has (260 in a Sony
@@ -194,9 +213,23 @@ function camera(make: string | undefined, model: string | undefined): string | u
 	return `${brand} ${model.trim()}`;
 }
 
-/** ISO 8601, or as exiftool printed it when it isn't a date, like "0000:00:00 00:00:00". */
-function capturedAt(value: string | undefined): string | undefined {
-	return value === undefined ? undefined : (ExifDateTime.fromEXIF(value)?.toISOString() ?? value);
+/**
+ * ISO 8601 in the zone `read` would give it, or as exiftool printed it when it isn't a date, like
+ * "0000:00:00 00:00:00". `read` can also place a zone by GPS position; that lookup loads a map of
+ * every time zone, so it's left out.
+ */
+function capturedAt(tags: ReadTags): string | undefined {
+	const value = tags.DateTimeOriginal;
+	const zoneTags: ZoneTags = tags;
+	if (value === undefined) return undefined;
+	// A UTC offset on another capture time is often added by whatever copied the file, so `read`
+	// skips those, and so does this.
+	const zone =
+		extractTzOffsetFromTags(zoneTags)?.zone ??
+		CapturedAtTagNames.map((name) => extractZone(tags[name])).find(
+			(found) => found !== undefined && !isUTC(found.tz)
+		)?.zone;
+	return ExifDateTime.fromEXIF(value, zone)?.toISOString() ?? value;
 }
 
 export function toMeta(tags: ReadTags): ItemMeta {
@@ -208,7 +241,7 @@ export function toMeta(tags: ReadTags): ItemMeta {
 		aperture: tags.FNumber,
 		shutter: tags.ExposureTime === undefined ? undefined : String(tags.ExposureTime),
 		iso: tags.ISO,
-		capturedAt: capturedAt(tags.DateTimeOriginal),
+		capturedAt: capturedAt(tags),
 		...displaySize(tags)
 	};
 }
