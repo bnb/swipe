@@ -416,15 +416,28 @@ export class Culler {
 		const path = this.folderPath;
 		if (!path) return undefined;
 		this.confirmExport = false;
-		const result = await this.api.exportRatings(path);
+		const id = toast.loading('Writing sidecars');
+		const off = this.api.onExportProgress((done, total) =>
+			toast.loading(`Writing sidecars: ${done} of ${total}`, { id })
+		);
+		let result: ExportResult;
+		try {
+			result = await this.api.exportRatings(path);
+		} catch (error) {
+			toast.dismiss(id);
+			throw error;
+		} finally {
+			off();
+		}
 		this.exported = result.written;
 		const total = result.written + result.cleared;
 		if (result.failed.length > 0) {
 			toast.error(
-				`Couldn't write ${result.failed.length} of ${total + result.failed.length} sidecars`
+				`Couldn't write ${result.failed.length} of ${total + result.failed.length} sidecars`,
+				{ id }
 			);
 		} else {
-			toast.success(`Wrote ${total} sidecar${total === 1 ? '' : 's'}`);
+			toast.success(`Wrote ${total} sidecar${total === 1 ? '' : 's'}`, { id });
 		}
 		return result;
 	}
