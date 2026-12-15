@@ -76,13 +76,15 @@
 						size="sm"
 						variant="outline"
 						bind:value={() => scope, (value) => value && (scope = value as typeof scope)}
-						aria-label="Scope"
+						aria-label="Show stats for"
 					>
 						<ToggleGroup.Item value="folder">This folder</ToggleGroup.Item>
 						<ToggleGroup.Item value="all">All folders</ToggleGroup.Item>
 					</ToggleGroup.Root>
 				{/if}
-				<Button variant="ghost" size="sm" onclick={onclose}>Close <kbd class="font-sans text-xs font-normal text-neutral-400">esc</kbd></Button>
+				<Button variant="ghost" size="sm" onclick={onclose} aria-keyshortcuts="Escape">
+					Close <kbd class="font-sans text-xs font-normal text-neutral-400" aria-hidden="true">Esc</kbd>
+				</Button>
 			</div>
 		</header>
 
@@ -155,6 +157,7 @@
 				{#each sortedAchievements as achievement (achievement.id)}
 					{@const earned = achievement.id in unlocked}
 					<li class="text-sm text-neutral-400">
+						{#if earned}<span class="sr-only">Earned: </span>{/if}
 						<span class:text-neutral-100={earned}>{achievement.title}</span>
 						<span class="block text-xs" class:text-neutral-400={earned}>{achievement.description}</span>
 					</li>

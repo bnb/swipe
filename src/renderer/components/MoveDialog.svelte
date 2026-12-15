@@ -52,7 +52,7 @@
 			</Dialog.Header>
 			<div class="grid grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-2 text-sm">
 				{#each decisions as decision (decision)}
-					<label for="folder-{decision}" class="text-neutral-400">{decisionLabel[decision]}</label>
+					<label for="folder-{decision}" class="text-neutral-400">{decisionLabel[decision]}<span class="sr-only"> folder name</span></label>
 					<Input
 						id="folder-{decision}"
 						class="h-8"
