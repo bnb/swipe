@@ -1,18 +1,25 @@
 import { EventEmitter } from 'node:events';
 import { answerer, type IndexProcess, type IndexRequest } from '../src/main/index/indexer.ts';
+import type { StartWatch } from '../src/main/index/watch.ts';
+import { ManualWatch } from './manual-watch.ts';
 
 /**
  * The index process's side, run in this one. One that doesn't answer hangs until it dies. Dying
- * stops its watcher, as the real process ending would.
+ * stops its watcher, as the real process ending would. Its watcher hears only what `watch`
+ * reports, never FSEvents, which can take seconds on a busy Mac.
  */
 export class LocalIndexProcess extends EventEmitter implements IndexProcess {
-	readonly #answer = answerer((reply) => this.emit('message', reply));
+	readonly #answer: ReturnType<typeof answerer>;
 	readonly #answers: boolean;
 	readonly requests: IndexRequest[] = [];
 
-	constructor({ answers = true } = {}) {
+	constructor({
+		answers = true,
+		watch = new ManualWatch().start
+	}: { answers?: boolean; watch?: StartWatch } = {}) {
 		super();
 		this.#answers = answers;
+		this.#answer = answerer((reply) => this.emit('message', reply), { startWatch: watch });
 	}
 
 	postMessage(request: IndexRequest): void {
