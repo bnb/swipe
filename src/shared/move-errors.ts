@@ -9,18 +9,18 @@ export const moveErrors = {
 
 /** What the move dialog says for a file that couldn't move, by error code. */
 export const moveReasons = new Map([
-	['EACCES', 'No permission to move it'],
-	['EPERM', 'No permission to move it'],
+	['EACCES', "swipe isn't allowed to change this folder"],
+	['EPERM', "swipe isn't allowed to change this folder"],
 	['EROFS', 'The disk is read-only'],
 	['ENOSPC', 'The disk is full'],
 	['EDQUOT', 'The disk is full'],
 	['EXDEV', "Couldn't move it to the other disk"],
-	['EEXIST', "There's already a file with that name"],
-	['ENOTDIR', 'A file already has the name its folder needs'],
+	['EEXIST', 'A file with that name is already there'],
+	['ENOTDIR', "A file is using the folder's name"],
 	['ENOENT', 'A file is missing'],
 	['ENAMETOOLONG', 'The name is too long'],
 	['EBUSY', 'A file is in use'],
-	['EIO', "The disk couldn't be read"],
+	['EIO', 'The disk had an error'],
 	['EMISMATCH', "The copy didn't match the original"]
 ]);
 

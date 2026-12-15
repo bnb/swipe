@@ -348,7 +348,7 @@ export async function runBatch(journal: Journal, options: RunOptions = {}): Prom
 			if (basename(file.to).startsWith('._') && !there) appleDoubles.add(file.to);
 			// Checked before the intent is logged, so recovery knows a target it finds was ours.
 			else if (there) {
-				const reason = `There's already a ${basename(file.to)} in ${dirname(file.to)}`;
+				const reason = `${basename(file.to)} is already in ${dirname(file.to)}`;
 				return void (await skip(index, move, 'collision', reason));
 			}
 		}

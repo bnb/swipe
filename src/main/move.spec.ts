@@ -74,9 +74,7 @@ describe('runBatch', () => {
 		const outcome = await move({ dsc_1: 'hot' });
 
 		// Assert
-		expect(outcome.collisions).toEqual([
-			{ name: 'DSC_1', reason: "There's already a DSC_1.NEF in hot" }
-		]);
+		expect(outcome.collisions).toEqual([{ name: 'DSC_1', reason: 'DSC_1.NEF is already in hot' }]);
 		expect(await hashes()).toEqual(before);
 	});
 
@@ -199,7 +197,7 @@ describe('runBatch', () => {
 		);
 
 		// Assert
-		expect(outcome.failed[0]?.reason).toBe('No permission to move it');
+		expect(outcome.failed[0]?.reason).toBe("swipe isn't allowed to change this folder");
 		expect(await readFile(join(root, 'DSC_1.JPG'), 'utf8')).toBe('jpeg');
 	});
 
@@ -293,7 +291,9 @@ describe('runBatch', () => {
 		const outcome = await move({ dsc_1: 'hot' }, locked);
 
 		// Assert
-		expect(outcome.failed).toEqual([{ name: 'DSC_1', reason: 'No permission to move it' }]);
+		expect(outcome.failed).toEqual([
+			{ name: 'DSC_1', reason: "swipe isn't allowed to change this folder" }
+		]);
 		expect(await hashes()).toEqual(before);
 	});
 
@@ -301,8 +301,8 @@ describe('runBatch', () => {
 		['ENOSPC', 'The disk is full'],
 		['EROFS', 'The disk is read-only'],
 		['EXDEV', "Couldn't move it to the other disk"],
-		['EIO', "The disk couldn't be read"],
-		['ENOTDIR', 'A file already has the name its folder needs'],
+		['EIO', 'The disk had an error'],
+		['ENOTDIR', "A file is using the folder's name"],
 		['ENOENT', 'A file is missing'],
 		['EWHATEVER', "Couldn't move it"]
 	])('should say %s in short copy, with no paths', async (code, reason) => {
@@ -447,7 +447,7 @@ describe('runBatch', () => {
 
 		// Assert
 		expect(outcome.collisions).toEqual([
-			{ name: 'DSC_1', reason: "There's already a ._DSC_1.JPG in hot" }
+			{ name: 'DSC_1', reason: '._DSC_1.JPG is already in hot' }
 		]);
 		expect(await hashes()).toEqual(before);
 	});

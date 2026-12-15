@@ -51,7 +51,7 @@ export const Result: Story = {
 			result: {
 				moved: 397,
 				skipped: [
-					{ name: 'DSC_0412', reason: "There's already a DSC_0412.NEF in hot" },
+					{ name: 'DSC_0412', reason: 'DSC_0412.NEF is already in hot' },
 					{ name: 'DSC_0415', reason: 'The disk is full' },
 					{ name: 'DSC_0420', reason: 'DSC_0420.ARW changed. Move again to include it.' }
 				],

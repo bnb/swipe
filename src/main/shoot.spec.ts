@@ -271,7 +271,7 @@ describe('Shoot.move', () => {
 		const failed = shoot.move(photos);
 
 		// Assert
-		await expect(failed).rejects.toThrow(/^No permission to move it$/);
+		await expect(failed).rejects.toThrow(/^swipe isn't allowed to change this folder$/);
 		await chmod(join(base, 'moves'), 0o755);
 		expect((await readdir(photos)).toSorted()).toEqual([
 			'DSC_0001.JPG',
