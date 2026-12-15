@@ -479,6 +479,7 @@ describe('runBatch groups', () => {
 		const [result] = await recover(journals);
 
 		// Assert
+		assert(result);
 		expect(sources).toEqual(['A.JPG', 'B.JPG']);
 		expect(result.forward.map((entry) => entry.id)).toEqual(['a', 'b']);
 		expect(result.back.map((entry) => entry.id)).toEqual(['c']);
@@ -546,6 +547,7 @@ describe('Journal', () => {
 		const [loaded] = await Journal.load(journals);
 
 		// Assert
+		assert(loaded);
 		expect(loaded.journal.batch).toEqual(created.batch);
 	});
 
