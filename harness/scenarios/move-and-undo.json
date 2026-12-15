@@ -125,7 +125,11 @@
 			"wait": 400,
 			"label": "the plan shows",
 			"expect": {
-				"text": ["3 already in place", "Move 0 photos", "Undo move"],
+				"text": [
+					"1 undecided photo and 3 already in place stay put.",
+					"Move 0 photos",
+					"Undo move"
+				],
 				"notText": ["Undo last move"]
 			}
 		},
@@ -157,7 +161,7 @@
 			"key": "s",
 			"label": "stats after the round trip",
 			"expect": {
-				"text": ["Kept", "67%"]
+				"text": ["Keep rate", "67%"]
 			}
 		},
 		{

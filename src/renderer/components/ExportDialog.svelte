@@ -10,7 +10,7 @@
 	}: {
 		open: boolean;
 		count: number;
-		/** Sidecars an earlier export wrote; with no decisions left, exporting resets them. */
+		/** Sidecars an earlier export wrote; with no decisions left, exporting clears their ratings. */
 		exported: number;
 		onconfirm: () => void;
 	} = $props();
@@ -22,12 +22,14 @@
 			<Dialog.Title>Export ratings</Dialog.Title>
 			<Dialog.Description>
 				{#if count === 0 && exported > 0}
-					No decisions now. This resets the {exported} sidecar{exported === 1 ? '' : 's'} the last export wrote.
+					No photos are decided now. Exporting clears the ratings on {exported} photo{exported === 1
+						? ''
+						: 's'} from the last export.
 				{:else if count === 0}
-					No decisions in this folder yet.
+					Nothing to export yet. Decide on a photo first.
 				{:else}
-					Writes {count} XMP sidecar{count === 1 ? '' : 's'} next to your photos: super 5 stars, hot 4,
-					not rejected. The photos themselves aren't changed.
+					Writes an XMP sidecar next to {count} photo{count === 1 ? '' : 's'}: Super is 5 stars, Keep
+					is 4, Reject is flagged rejected. Your photos aren't changed.
 				{/if}
 			</Dialog.Description>
 		</Dialog.Header>
@@ -37,7 +39,7 @@
 					<Button variant="secondary" {...props}>Cancel</Button>
 				{/snippet}
 			</Dialog.Close>
-			<Button disabled={count === 0 && exported === 0} onclick={onconfirm}>Write sidecars</Button>
+			<Button disabled={count === 0 && exported === 0} onclick={onconfirm}>Export ratings</Button>
 		</Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>

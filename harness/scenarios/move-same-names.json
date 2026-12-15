@@ -47,7 +47,12 @@
 			"label": "dry run",
 			"expect": {
 				"text": ["Move 3 photos"],
-				"notText": ["Another photo"]
+				"notText": ["Another photo", "stay put"],
+				"aria": [
+					"textbox \"Super folder name\"",
+					"textbox \"Keep folder name\"",
+					"textbox \"Reject folder name\""
+				]
 			}
 		},
 		{

@@ -76,7 +76,12 @@
 				"variant": "jpeg",
 				"displayState": "ready",
 				"hint": true,
-				"total": 5
+				"total": 5,
+				"title": "photos - swipe",
+				"aria": [
+					"paragraph: Right arrow keep · Left arrow reject · Up arrow super · hold Space for RAW · I info · Z undo",
+					"progressbar \"Photos decided\""
+				]
 			}
 		},
 		{
@@ -183,20 +188,50 @@
 					"DSC_0003.xmp": 5,
 					"DSC_0004.xmp": 4
 				},
-				"text": ["Wrote 4 sidecars"]
+				"text": ["Exported ratings for 4 photos"]
 			}
 		},
 		{
 			"key": "s",
 			"expect": {
 				"stats": true,
-				"text": ["Stats", "NIKON Z 6", "GR III", "Deleting the not pile would free"]
+				"text": ["Stats", "NIKON Z 6", "GR III", "Deleting rejected photos would free"],
+				"aria": [
+					"Earned: First cull",
+					"Earned: Super",
+					"button \"Close\"",
+					"group \"Show stats for\""
+				]
 			}
 		},
 		{
 			"key": "Escape",
 			"expect": {
 				"stats": false,
+				"current": "dsc_0005"
+			}
+		},
+		{
+			"menu": ["Photo", "Photo Info"],
+			"expect": {
+				"info": true
+			}
+		},
+		{
+			"menu": ["Photo", "Reject"],
+			"expect": {
+				"decisions": {
+					"dsc_0005": "not"
+				},
+				"screen": "done"
+			}
+		},
+		{
+			"menu": ["Photo", "Undo Decision"],
+			"expect": {
+				"decisions": {
+					"dsc_0005": null
+				},
 				"current": "dsc_0005"
 			}
 		}

@@ -1,12 +1,38 @@
 import type { Decision, Filter } from '../../shared/types.ts';
 
-export const decisionLabel: Record<Decision, string> = { super: 'Super', hot: 'Hot', not: 'Not' };
+// The stored decisions keep their first names (hot, not); people see Keep and Reject.
+export const decisionLabel: Record<Decision, string> = {
+	super: 'Super',
+	hot: 'Keep',
+	not: 'Reject'
+};
 
 export const filterLabel: Record<Filter, string> = {
-	all: 'All',
+	all: 'All Photos',
 	undecided: 'Undecided',
 	...decisionLabel
 };
+
+/** What an empty filtered list says. */
+export const emptyFilterTitle = (filter: Filter): string =>
+	filter === 'undecided' ? 'No undecided photos' : `No photos marked ${filterLabel[filter]}`;
+
+/**
+ * What the move dialog says about photos that won't move, or undefined when there are none. A
+ * zero count says nothing, so it's left out.
+ */
+export function stayPutText(undecided: number, inPlace: number): string | undefined {
+	const parts = [
+		undecided > 0 && `${undecided} undecided photo${undecided === 1 ? '' : 's'}`,
+		inPlace > 0 && `${inPlace} already in place`
+	].filter(Boolean);
+	if (parts.length === 0) return undefined;
+	return `${parts.join(' and ')} ${undecided + inPlace === 1 ? 'stays' : 'stay'} put.`;
+}
+
+/** The window title, which screen readers and the Window menu read: the open folder's name first. */
+export const windowTitle = (folder: string | undefined): string =>
+	folder ? `${folder} - swipe` : 'swipe';
 
 const units = ['B', 'KB', 'MB', 'GB', 'TB'];
 

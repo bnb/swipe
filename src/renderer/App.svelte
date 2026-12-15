@@ -1,11 +1,11 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import type { Stats } from '../shared/stats.ts';
-	import type { Filter, MenuAction } from '../shared/types.ts';
+	import type { Decision, Filter, MenuAction } from '../shared/types.ts';
 	import { Toaster } from '$lib/components/ui/sonner/index.ts';
 	import { achievements } from '$lib/achievements.ts';
 	import type { Culler } from '$lib/culler.svelte.ts';
-	import { filterLabel } from '$lib/format.ts';
+	import { emptyFilterTitle, windowTitle } from '$lib/format.ts';
 	import { exposeHarness } from '$lib/harness.ts';
 	import { toast } from 'svelte-sonner';
 	import ExportDialog from './components/ExportDialog.svelte';
@@ -55,6 +55,9 @@
 		}
 		else if (action === 'stats') void toggleStats();
 		else if (action === 'undo') culler.undo(performance.now());
+		else if (action === 'info') culler.showInfo = !culler.showInfo;
+		else if (action.startsWith('decide:'))
+			culler.choose(action.slice('decide:'.length) as Decision, performance.now());
 		else culler.setFilter(action.slice('filter:'.length) as Filter);
 	}
 
@@ -136,6 +139,10 @@
 	{ondrop}
 />
 
+<svelte:head>
+	<title>{windowTitle(status.kind === 'ready' ? culler.folderName : undefined)}</title>
+</svelte:head>
+
 <main class="relative h-screen w-screen overflow-hidden bg-neutral-950 select-none">
 	{#if status.kind === 'start'}
 		<StatusScreen
@@ -169,8 +176,10 @@
 		/>
 	{:else if culler.list.length === 0}
 		<StatusScreen
-			title="Nothing in {filterLabel[culler.filter].toLowerCase()}"
-			actions={[{ label: 'Show all', keys: `${modLabel}1`, onclick: () => culler.setFilter('all') }]}
+			title={emptyFilterTitle(culler.filter)}
+			actions={[
+				{ label: 'Show all photos', keys: `${modLabel}1`, onclick: () => culler.setFilter('all') }
+			]}
 		/>
 	{:else}
 		<!-- The viewer stays mounted under the done screen, so undo from there draws at once. -->

@@ -87,7 +87,7 @@
 		</header>
 
 		{#if stats.total === 0}
-			<p class="text-sm text-neutral-400">Decide on a few photos and numbers show up here.</p>
+			<p class="text-sm text-neutral-400">No stats yet. Cull a few photos first.</p>
 		{:else}
 			<dl class="grid grid-cols-2 gap-6 sm:grid-cols-3 lg:grid-cols-6">
 				{#each ['super', 'hot', 'not'] as const as decision (decision)}
@@ -97,11 +97,11 @@
 					</div>
 				{/each}
 				<div>
-					<dt class="text-xs text-neutral-400">Kept</dt>
+					<dt class="text-xs text-neutral-400">Keep rate</dt>
 					<dd class="text-2xl tabular-nums">{formatPercent(stats.keepRate)}</dd>
 				</div>
 				<div>
-					<dt class="text-xs text-neutral-400">Per photo</dt>
+					<dt class="text-xs text-neutral-400">Time per photo</dt>
 					<dd class="text-2xl tabular-nums">
 						{stats.medianMs === undefined ? '–' : formatDuration(stats.medianMs)}
 					</dd>
@@ -113,7 +113,7 @@
 			</dl>
 
 			<section>
-				<h2 class="mb-3 text-sm font-medium">Disk</h2>
+				<h2 class="mb-3 text-sm font-medium">Disk space</h2>
 				<dl class="grid grid-cols-2 gap-6 text-sm sm:grid-cols-4">
 					<div>
 						<dt class="text-xs text-neutral-400">Kept JPEG</dt>
@@ -124,16 +124,16 @@
 						<dd class="tabular-nums">{formatBytes(stats.kept.raw)}</dd>
 					</div>
 					<div>
-						<dt class="text-xs text-neutral-400">Not JPEG</dt>
+						<dt class="text-xs text-neutral-400">Rejected JPEG</dt>
 						<dd class="tabular-nums">{formatBytes(stats.notBytes.jpeg)}</dd>
 					</div>
 					<div>
-						<dt class="text-xs text-neutral-400">Not RAW</dt>
+						<dt class="text-xs text-neutral-400">Rejected RAW</dt>
 						<dd class="tabular-nums">{formatBytes(stats.notBytes.raw)}</dd>
 					</div>
 				</dl>
 				<p class="mt-3 text-sm text-neutral-400">
-					Deleting the not pile would free {formatBytes(stats.notBytes.jpeg + stats.notBytes.raw)}.
+					Deleting rejected photos would free {formatBytes(stats.notBytes.jpeg + stats.notBytes.raw)}.
 				</p>
 			</section>
 

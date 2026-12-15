@@ -10,7 +10,7 @@
 	import { Button } from '$lib/components/ui/button/index.ts';
 	import { Input } from '$lib/components/ui/input/index.ts';
 	import { Progress } from '$lib/components/ui/progress/index.ts';
-	import { decisionLabel, formatBytes } from '$lib/format.ts';
+	import { decisionLabel, formatBytes, stayPutText } from '$lib/format.ts';
 
 	type State =
 		| { step: 'plan'; preview: MovePreview }
@@ -69,11 +69,10 @@
 			{#if nameProblem}
 				<p id="folder-hint" class="text-destructive text-sm">{nameProblem}</p>
 			{/if}
-			<p class="text-sm text-neutral-400">
-				{plural(state.preview.undecided, 'undecided photo')}{state.preview.inPlace > 0
-					? ` and ${state.preview.inPlace} already in place`
-					: ''} stay put.
-			</p>
+			{@const stayPut = stayPutText(state.preview.undecided, state.preview.inPlace)}
+			{#if stayPut}
+				<p class="text-sm text-neutral-400">{stayPut}</p>
+			{/if}
 			{#if state.preview.skipped.length > 0}
 				<ul class="max-h-28 overflow-y-auto text-sm text-neutral-300">
 					{#each state.preview.skipped as skipped, index (index)}

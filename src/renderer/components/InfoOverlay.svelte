@@ -26,9 +26,9 @@
 			['Lens', meta?.lens],
 			['Exposure', exposure],
 			['Captured', meta?.capturedAt && formatCaptured(meta.capturedAt)],
-			['Size', meta?.width && meta.height ? `${meta.width} × ${meta.height}` : undefined],
-			['JPEG', meta?.jpegBytes !== undefined ? formatBytes(meta.jpegBytes) : undefined],
-			['RAW', meta?.rawBytes !== undefined ? formatBytes(meta.rawBytes) : undefined],
+			['Dimensions', meta?.width && meta.height ? `${meta.width} × ${meta.height}` : undefined],
+			['JPEG size', meta?.jpegBytes !== undefined ? formatBytes(meta.jpegBytes) : undefined],
+			['RAW size', meta?.rawBytes !== undefined ? formatBytes(meta.rawBytes) : undefined],
 			['Decision', decision ? decisionLabel[decision] : 'Undecided']
 		].filter((row): row is [string, string] => Boolean(row[1]))
 	);

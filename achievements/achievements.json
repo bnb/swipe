@@ -4,7 +4,7 @@
 		{
 			"id": "first-cull",
 			"title": "First cull",
-			"description": "Make your first decision.",
+			"description": "Cull your first photo.",
 			"when": [
 				{
 					"metric": "totalCulls",
@@ -59,7 +59,7 @@
 		{
 			"id": "folder-done",
 			"title": "Clean slate",
-			"description": "Decide on every photo in a folder.",
+			"description": "Cull every photo in a folder.",
 			"when": [
 				{
 					"metric": "foldersFinished",
@@ -70,7 +70,7 @@
 		{
 			"id": "quick-hands",
 			"title": "Quick hands",
-			"description": "Cull 40 a minute across 50 photos in one sitting.",
+			"description": "Cull 50 photos in one sitting at 40 a minute.",
 			"when": [
 				{
 					"metric": "sessionCulls",
@@ -85,7 +85,7 @@
 		{
 			"id": "decisive",
 			"title": "Decisive",
-			"description": "Cull 100 in one sitting with almost no undos.",
+			"description": "Cull 100 photos in one sitting and undo 2% or less.",
 			"when": [
 				{
 					"metric": "sessionCulls",

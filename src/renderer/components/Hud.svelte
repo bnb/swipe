@@ -18,7 +18,7 @@
 	const showHint = $derived(culler.settings?.hintSeen === false);
 	const counters = $derived(
 		[
-			culler.streak > 1 && `${culler.streak} in a row`,
+			culler.streak > 1 && `${culler.streak} without an undo`,
 			culler.pace > 0 && `${Math.round(culler.pace)}/min`,
 			`${position} of ${total}`
 		]

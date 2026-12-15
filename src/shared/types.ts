@@ -179,6 +179,8 @@ export type MenuAction =
 	| 'undo-move'
 	| 'stats'
 	| 'undo'
+	| 'info'
+	| `decide:${Decision}`
 	| `filter:${Filter}`;
 
 export type Filter = 'all' | 'undecided' | Decision;

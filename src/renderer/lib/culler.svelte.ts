@@ -416,9 +416,9 @@ export class Culler {
 		const path = this.folderPath;
 		if (!path) return undefined;
 		this.confirmExport = false;
-		const id = toast.loading('Writing sidecars');
+		const id = toast.loading('Exporting ratings');
 		const off = this.api.onExportProgress((done, total) =>
-			toast.loading(`Writing sidecars: ${done} of ${total}`, { id })
+			toast.loading(`Exporting ratings: ${done} of ${total}`, { id })
 		);
 		let result: ExportResult;
 		try {
@@ -433,11 +433,11 @@ export class Culler {
 		const total = result.written + result.cleared;
 		if (result.failed.length > 0) {
 			toast.error(
-				`Couldn't write ${result.failed.length} of ${total + result.failed.length} sidecars`,
+				`Couldn't export ratings for ${result.failed.length} of ${total + result.failed.length} photos. Check that the folder isn't read-only.`,
 				{ id }
 			);
 		} else {
-			toast.success(`Wrote ${total} sidecar${total === 1 ? '' : 's'}`, { id });
+			toast.success(`Exported ratings for ${total} photo${total === 1 ? '' : 's'}`, { id });
 		}
 		return result;
 	}
