@@ -168,7 +168,25 @@ function buildMenu() {
 				{ role: process.platform === 'darwin' ? 'close' : 'quit' }
 			]
 		},
-		{ label: 'Edit', submenu: [menuItem('Undo', 'undo', 'Z')] },
+		{
+			label: 'Photo',
+			submenu: [
+				menuItem('Keep', 'decide:hot', 'Right'),
+				menuItem('Reject', 'decide:not', 'Left'),
+				menuItem('Super', 'decide:super', 'Up'),
+				{ type: 'separator' },
+				// Only holding the key shows the RAW, so the item lists the key without doing anything.
+				{
+					label: 'Hold to Show RAW',
+					accelerator: 'Space',
+					registerAccelerator: false,
+					enabled: false
+				},
+				menuItem('Photo Info', 'info', 'I'),
+				{ type: 'separator' },
+				menuItem('Undo Decision', 'undo', 'Z')
+			]
+		},
 		{
 			label: 'View',
 			submenu: [
@@ -176,9 +194,9 @@ function buildMenu() {
 				{ type: 'separator' },
 				menuItem('All Photos', 'filter:all', 'CmdOrCtrl+1'),
 				menuItem('Undecided', 'filter:undecided', 'CmdOrCtrl+2'),
-				menuItem('Super', 'filter:super', 'CmdOrCtrl+3'),
-				menuItem('Hot', 'filter:hot', 'CmdOrCtrl+4'),
-				menuItem('Not', 'filter:not', 'CmdOrCtrl+5'),
+				menuItem('Marked Super', 'filter:super', 'CmdOrCtrl+3'),
+				menuItem('Marked Keep', 'filter:hot', 'CmdOrCtrl+4'),
+				menuItem('Marked Reject', 'filter:not', 'CmdOrCtrl+5'),
 				{ type: 'separator' },
 				{ role: 'togglefullscreen' }
 			]

@@ -9,7 +9,7 @@
 			"open": "missing",
 			"expect": {
 				"screen": "error",
-				"text": ["Can't open missing", "Folder not found", "Open another folder"]
+				"text": ["Can't open missing", "This folder is missing.", "Open another folder"]
 			}
 		},
 		{

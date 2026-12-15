@@ -10,11 +10,11 @@
 	import { Button } from '$lib/components/ui/button/index.ts';
 	import { Input } from '$lib/components/ui/input/index.ts';
 	import { Progress } from '$lib/components/ui/progress/index.ts';
-	import { decisionLabel, formatBytes } from '$lib/format.ts';
+	import { decisionLabel, formatBytes, movingLabels, stayPutText } from '$lib/format.ts';
 
 	type State =
 		| { step: 'plan'; preview: MovePreview }
-		| { step: 'moving'; done: number; total: number }
+		| { step: 'moving'; done: number; total: number; undo: boolean }
 		| { step: 'result'; result: MoveResult; undo: boolean };
 
 	let {
@@ -52,7 +52,7 @@
 			</Dialog.Header>
 			<div class="grid grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-2 text-sm">
 				{#each decisions as decision (decision)}
-					<label for="folder-{decision}" class="text-neutral-400">{decisionLabel[decision]}</label>
+					<label for="folder-{decision}" class="text-neutral-400">{decisionLabel[decision]}<span class="sr-only"> folder name</span></label>
 					<Input
 						id="folder-{decision}"
 						class="h-8"
@@ -69,11 +69,10 @@
 			{#if nameProblem}
 				<p id="folder-hint" class="text-destructive text-sm">{nameProblem}</p>
 			{/if}
-			<p class="text-sm text-neutral-400">
-				{plural(state.preview.undecided, 'undecided photo')}{state.preview.inPlace > 0
-					? ` and ${state.preview.inPlace} already in place`
-					: ''} stay put.
-			</p>
+			{@const stayPut = stayPutText(state.preview.undecided, state.preview.inPlace)}
+			{#if stayPut}
+				<p class="text-sm text-neutral-400">{stayPut}</p>
+			{/if}
 			{#if state.preview.skipped.length > 0}
 				<ul class="max-h-28 overflow-y-auto text-sm text-neutral-300">
 					{#each state.preview.skipped as skipped, index (index)}
@@ -90,10 +89,10 @@
 			</Dialog.Footer>
 		{:else if state?.step === 'moving'}
 			<Dialog.Header>
-				<Dialog.Title>Moving</Dialog.Title>
+				<Dialog.Title>{movingLabels(state.undo).title}</Dialog.Title>
 				<Dialog.Description>{state.done} of {state.total || '…'}</Dialog.Description>
 			</Dialog.Header>
-			<Progress value={state.done} max={Math.max(1, state.total)} aria-label="Moved" />
+			<Progress value={state.done} max={Math.max(1, state.total)} aria-label={movingLabels(state.undo).progress} />
 		{:else if state?.step === 'result'}
 			<Dialog.Header>
 				<Dialog.Title>

@@ -66,7 +66,8 @@
 			"relaunch": true,
 			"expect": {
 				"screen": "start",
-				"text": ["Reopen photos"]
+				"text": ["Reopen photos"],
+				"aria": ["button \"Open folder\"", "button \"Reopen photos\""]
 			}
 		},
 		{
@@ -127,7 +128,7 @@
 			"label": "hot filter now empty",
 			"expect": {
 				"screen": "filtered-empty",
-				"text": ["Nothing in hot", "Show all"]
+				"text": ["No photos marked Keep", "Show all photos"]
 			}
 		},
 		{
