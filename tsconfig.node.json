@@ -5,6 +5,6 @@
 		"lib": ["ES2024"],
 		"types": ["node", "@electron-forge/plugin-vite/forge-vite-env"]
 	},
-	"include": ["src/main", "src/preload.ts", "src/shared", "*.mts"],
+	"include": ["src/main", "src/preload.ts", "src/shared", "*.mts", "build/*.mts"],
 	"exclude": ["**/*.spec.ts"]
 }

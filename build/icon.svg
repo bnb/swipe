@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a2a2e"/>
+      <stop offset="1" stop-color="#111113"/>
+    </linearGradient>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f6c177"/>
+      <stop offset="1" stop-color="#eb6f92"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#body)"/>
+  <!-- the photo already decided, sliding away behind -->
+  <g transform="rotate(-10 512 520)" opacity="0.35">
+    <rect x="262" y="300" width="400" height="460" rx="28" fill="#e8e8ea"/>
+  </g>
+  <!-- the photo being swiped right -->
+  <g transform="translate(60 0) rotate(8 512 520)">
+    <rect x="292" y="290" width="440" height="500" rx="30" fill="#f4f4f5"/>
+    <rect x="322" y="320" width="380" height="330" rx="14" fill="url(#sky)"/>
+    <circle cx="630" cy="390" r="36" fill="#fff6e0"/>
+    <path d="M322 600 L432 480 L522 570 L582 515 L702 625 L702 636 Q702 650 688 650 L336 650 Q322 650 322 636 Z" fill="#3e2f5b"/>
+  </g>
+  <!-- motion -->
+  <path d="M190 700 H300 M170 760 H270" stroke="#f4f4f5" stroke-opacity="0.5" stroke-width="22" stroke-linecap="round"/>
+</svg>

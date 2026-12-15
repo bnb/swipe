@@ -9,6 +9,7 @@ import { VitePlugin } from '@electron-forge/plugin-vite';
 import { FusesPlugin } from '@electron-forge/plugin-fuses';
 import { FuseV1Options, FuseVersion } from '@electron/fuses';
 import { MakerAppImage } from '@reforged/maker-appimage';
+import { iconDir, iconSource, linuxSizes, writeIcons } from './build/icons.mts';
 import packageJson from './package.json' with { type: 'json' };
 
 // The app identity here is locked by build/identity.json (test/identity.spec.ts): a changed
@@ -16,6 +17,8 @@ import packageJson from './package.json' with { type: 'json' };
 
 const linuxOptions = {
 	bin: 'swipe',
+	// deb and rpm take one image.
+	icon: join(iconDir, 'icon-1024.png'),
 	// Forge's deb and rpm types take only main categories, so no Photography.
 	categories: ['Graphics' as const]
 };
@@ -33,6 +36,7 @@ export async function stripSourceMaps(buildPath: string): Promise<void> {
 
 const config: ForgeConfig = {
 	hooks: {
+		generateAssets: () => writeIcons(),
 		// The maps stay in the project's own .vite/ for reading packaged stack traces.
 		packageAfterCopy: (_config, buildPath) => stripSourceMaps(buildPath)
 	},
@@ -41,6 +45,8 @@ const config: ForgeConfig = {
 		executableName: 'swipe',
 		appBundleId: 'im.bnb.swipe',
 		appCategoryType: 'public.app-category.photography',
+		// Packager adds .icns or .ico for the platform.
+		icon: join(iconDir, 'icon'),
 		// Perl can't run exiftool from inside the asar, so it ships beside it as a resource.
 		extraResource: [
 			process.platform === 'win32'
@@ -54,12 +60,24 @@ const config: ForgeConfig = {
 			name: 'swipe',
 			exe: 'swipe.exe',
 			noMsi: true,
+			setupIcon: join(iconDir, 'icon.ico'),
+			loadingGif: join(iconDir, 'loading.gif'),
 			setupExe: `swipe-${packageJson.version}-win32-${arch}-setup.exe`
 		})),
 		new MakerZIP({}, ['darwin']),
 		new MakerRpm({ options: packageOptions }),
 		new MakerDeb({ options: packageOptions }),
-		new MakerAppImage({ options: linuxOptions })
+		new MakerAppImage({
+			options: {
+				...linuxOptions,
+				icon: {
+					...Object.fromEntries(
+						linuxSizes.map((size) => [`${size}x${size}`, join(iconDir, `icon-${size}.png`)])
+					),
+					scalable: iconSource
+				}
+			}
+		})
 	],
 	plugins: [
 		new VitePlugin({
