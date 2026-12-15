@@ -2,7 +2,7 @@ import { appendFile, chmod, link, mkdtemp, readdir, rm, writeFile } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setImmediate, setTimeout as sleep } from 'node:timers/promises';
-import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, assert, beforeEach, describe, expect, it } from 'vitest';
 import { defaultMoveFolders } from '../shared/move-plan.ts';
 import type { FolderChanges, FolderItems, Item, ItemMeta } from '../shared/types.ts';
 import { testExifTool } from '../../test/exiftool.ts';
@@ -65,7 +65,7 @@ describe('Shoot.open', () => {
 			'dsc_0002'
 		]);
 		expect(result.ok && result.folder).toMatchObject({
-			decisions: {},
+			decisions: { ids: [] },
 			exported: 0,
 			canUndoMove: false,
 			setAside: false
@@ -225,13 +225,10 @@ describe('Shoot.move', () => {
 		expect(preview.summary.super.photos).toBe(1);
 		expect(moved.moved).toBe(2);
 		expect(moved.folder.items.map((item) => item.id)).toEqual(['not/dsc_0002', 'super/dsc_0001']);
-		expect(Object.keys(moved.folder.decisions).toSorted()).toEqual([
-			'not/dsc_0002',
-			'super/dsc_0001'
-		]);
+		expect(moved.folder.decisions.ids.toSorted()).toEqual(['not/dsc_0002', 'super/dsc_0001']);
 		expect(moved.folder.canUndoMove).toBe(true);
 		expect(undone.moved).toBe(2);
-		expect(Object.keys(undone.folder.decisions).toSorted()).toEqual(['dsc_0001', 'dsc_0002']);
+		expect(undone.folder.decisions.ids.toSorted()).toEqual(['dsc_0001', 'dsc_0002']);
 		expect((await readdir(photos)).toSorted()).toEqual([
 			'DSC_0001.JPG',
 			'DSC_0001.NEF',
@@ -402,7 +399,7 @@ describe('Shoot.recover', () => {
 		// Assert
 		expect(notices).toEqual([{ message: 'A move was cut off: finished moving 1 photo.' }]);
 		expect(shoot.notices()).toEqual([]);
-		expect(result.ok && Object.keys(result.folder.decisions)).toEqual(['hot/dsc_0002']);
+		expect(result.ok && result.folder.decisions.ids).toEqual(['hot/dsc_0002']);
 	});
 });
 
@@ -417,6 +414,7 @@ describe('Shoot.decide', () => {
 		await shoot.idle();
 
 		// Assert
+		assert(saved);
 		expect(saved.decision).toBe('hot');
 		expect(saved.meta).toMatchObject({ width: 120, height: 80 });
 		expect(saved.meta.jpegBytes).toBeGreaterThan(0);
@@ -435,6 +433,28 @@ describe('Shoot.decisionMeta', () => {
 
 		// Assert
 		expect(metas).toEqual([['dsc_0002', expect.objectContaining({ width: 120, height: 80 })]]);
+	});
+
+	it('should give every decision of thousands, in order', async () => {
+		// Arrange
+		await shoot.open(photos);
+		const ids = Array.from({ length: 2100 }, (_, index) => `p${index}`);
+		await Promise.all(
+			ids.map((id, index) =>
+				shoot.deps.store.setDecision(photos, id, {
+					decision: 'hot',
+					at: index,
+					ms: 1,
+					meta: { iso: index }
+				})
+			)
+		);
+
+		// Act
+		const metas = JSON.parse(await shoot.decisionMeta(photos)) as [string, ItemMeta][];
+
+		// Assert
+		expect(metas).toEqual(ids.map((id, index) => [id, { iso: index }]));
 	});
 
 	it('should refuse a folder that is not open', async () => {
@@ -488,6 +508,7 @@ describe('Shoot.exportRatings', () => {
 		await shoot.close();
 		const folders = join(base, 'data', 'folders');
 		const [file] = await readdir(folders);
+		assert(file);
 		await writeFile(join(folders, file), 'not json');
 		shoot = make();
 
@@ -495,7 +516,7 @@ describe('Shoot.exportRatings', () => {
 		const result = await shoot.open(photos);
 
 		// Assert
-		expect(result.ok && result.folder).toMatchObject({ decisions: {}, setAside: true });
+		expect(result.ok && result.folder).toMatchObject({ decisions: { ids: [] }, setAside: true });
 	});
 });
 
@@ -550,8 +571,8 @@ function held(gate: Promise<void>): Wrap {
 }
 
 /**
- * Writes a photo into the open folder and reports it. The shoot passes on what the index process
- * sends in the same turn, so the window has heard of it once the index process has sent it.
+ * Writes a photo into the open folder and reports it. The shoot applies what the index process
+ * sends a slice at a time, so the window has heard of it once the shoot is idle after the send.
  */
 async function addPhoto(name: string): Promise<void> {
 	const seen = changes.length;
@@ -559,6 +580,7 @@ async function addPhoto(name: string): Promise<void> {
 	await appendFile(join(photos, name), 'jpeg');
 	fsEvents.report(name);
 	await sent;
+	await shoot.idle();
 	expect(changes).toHaveLength(seen + 1);
 }
 

@@ -1,5 +1,6 @@
 import { access, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { elementAt } from '../shared/element-at.ts';
 import { emit } from './log.ts';
 
 /** What identifies a source file's contents: which file it is, and its size and mtime. */
@@ -113,10 +114,11 @@ export class PreviewCache {
 			const saved = await readFile(join(this.dir, indexFile), 'utf8')
 				.then((text) => JSON.parse(text) as Saved)
 				.catch(() => undefined);
-			if (saved?.version === 1) {
-				for (let i = 0; i < saved.keys.length; i++) {
-					index.set(saved.keys[i], saved.bytes[i]);
-					this.#total += saved.bytes[i];
+			if (saved?.version === 1 && saved.keys.length === saved.bytes.length) {
+				for (const [i, key] of saved.keys.entries()) {
+					const bytes = elementAt(saved.bytes, i);
+					index.set(key, bytes);
+					this.#total += bytes;
 				}
 			}
 			emit({

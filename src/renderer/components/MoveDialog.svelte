@@ -1,7 +1,6 @@
 <script lang="ts">
 	import type {
 		Decision,
-		FolderView,
 		MoveFolders,
 		MovePreview,
 		MoveResult
@@ -16,7 +15,7 @@
 	type State =
 		| { step: 'plan'; preview: MovePreview }
 		| { step: 'moving'; done: number; total: number }
-		| { step: 'result'; result: MoveResult<FolderView>; undo: boolean };
+		| { step: 'result'; result: MoveResult; undo: boolean };
 
 	let {
 		state,

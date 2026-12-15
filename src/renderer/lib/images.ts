@@ -1,3 +1,4 @@
+import { elementAt } from '../../shared/element-at.ts';
 import { prefetchPlan } from '../../shared/prefetch.ts';
 import type {
 	ImageSource,
@@ -109,10 +110,10 @@ export class ImageCache {
 		const { api, folder } = this.options;
 		api.focus(
 			folder,
-			plan.map(({ index }) => list[index].id)
+			plan.map(({ index }) => elementAt(list, index).id)
 		);
 		for (const { index, raw } of plan) {
-			const item = list[index];
+			const item = elementAt(list, index);
 			this.#ask(item);
 			want(item, primaryVariant(item));
 			if (raw && item.raw) want(item, 'raw');

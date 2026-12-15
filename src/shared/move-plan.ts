@@ -104,7 +104,8 @@ export function planMoves(
 		const target = folders[decision];
 		// A photo keeps its subfolders under the decision folder, so same-named photos from two
 		// card folders both move. One already in a decision folder swaps only that first part.
-		const [first, ...rest] = dirOf(primary).split('/');
+		// split always gives at least one part, so first is never the default.
+		const [first = '', ...rest] = dirOf(primary).split('/');
 		if (first === target) {
 			plan.inPlace++;
 			continue;

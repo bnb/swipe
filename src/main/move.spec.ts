@@ -17,7 +17,7 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, assert, beforeEach, describe, expect, it } from 'vitest';
 import { defaultMoveFolders, planMoves } from '../shared/move-plan.ts';
 import type { Decision, DecisionRecord } from '../shared/types.ts';
 import { listFiles, listItems } from './index/list.ts';
@@ -165,7 +165,9 @@ describe('runBatch', () => {
 			renamed(before, { 'DSC_1.JPG': 'super/DSC_1.JPG', 'DSC_1.NEF': 'super/DSC_1.NEF' }).hash
 		);
 		// utimes takes seconds as a float, so the copy keeps the time to the microsecond, not the nanosecond.
-		expect(after.mtime['super/DSC_1.NEF']).toBeCloseTo(before.mtime['DSC_1.NEF'], 0);
+		const original = before.mtime['DSC_1.NEF'];
+		assert(original !== undefined);
+		expect(after.mtime['super/DSC_1.NEF']).toBeCloseTo(original, 0);
 	});
 
 	it('should throw away a copy that does not match and keep the original', async () => {
@@ -181,7 +183,7 @@ describe('runBatch', () => {
 		const outcome = await move({ dsc_1: 'hot' }, badDisk);
 
 		// Assert
-		expect(outcome.failed[0].reason).toBe("The copy didn't match the original");
+		expect(outcome.failed[0]?.reason).toBe("The copy didn't match the original");
 		expect(await hashes()).toEqual(before);
 	});
 
@@ -197,7 +199,7 @@ describe('runBatch', () => {
 		);
 
 		// Assert
-		expect(outcome.failed[0].reason).toBe('No permission to move it');
+		expect(outcome.failed[0]?.reason).toBe('No permission to move it');
 		expect(await readFile(join(root, 'DSC_1.JPG'), 'utf8')).toBe('jpeg');
 	});
 
@@ -477,6 +479,7 @@ describe('runBatch groups', () => {
 		const [result] = await recover(journals);
 
 		// Assert
+		assert(result);
 		expect(sources).toEqual(['A.JPG', 'B.JPG']);
 		expect(result.forward.map((entry) => entry.id)).toEqual(['a', 'b']);
 		expect(result.back.map((entry) => entry.id)).toEqual(['c']);
@@ -544,7 +547,79 @@ describe('Journal', () => {
 		const [loaded] = await Journal.load(journals);
 
 		// Assert
+		assert(loaded);
 		expect(loaded.journal.batch).toEqual(created.batch);
+	});
+
+	it('should let other work in between slices of a long plan and log', async () => {
+		// Arrange: a plan of 2,002 lines and a log of 2,500, so each takes three slices.
+		const moves = Array.from({ length: 2001 }, (_, index) => ({
+			id: `p${index}`,
+			newId: `hot/p${index}`,
+			name: `P${index}`,
+			decision: 'hot' as const,
+			files: [{ from: `P${index}.JPG`, to: `hot/P${index}.JPG` }]
+		}));
+		const { batch } = await Journal.create(journals, { kind: 'move', root, moves });
+		const events = moves.map((_, index) => ({ move: index, done: true }));
+		events.push(...events.slice(0, 499));
+		await writeFile(
+			join(journals, `${batch.id}.log`),
+			`${events.map((event) => JSON.stringify(event)).join('\n')}\n`
+		);
+		let pauses = 0;
+
+		// Act
+		const [loaded] = await Journal.load(journals, async () => {
+			pauses++;
+		});
+
+		// Assert
+		expect(loaded).toEqual({ journal: expect.objectContaining({ batch }), events });
+		expect(pauses).toBe(4);
+	});
+
+	it('should still read a plan written whole, as journals were before', async () => {
+		// Arrange
+		const batch = {
+			id: '2026-12-01T00-00-00-000Z-0000abcd',
+			kind: 'move' as const,
+			root,
+			createdAt: '2026-12-01T00:00:00.000Z',
+			moves: [
+				{
+					id: 'p1',
+					newId: 'hot/p1',
+					name: 'P1',
+					decision: 'hot' as const,
+					files: [{ from: 'P1.JPG', to: 'hot/P1.JPG' }]
+				}
+			]
+		};
+		await mkdir(journals, { recursive: true });
+		await writeFile(join(journals, `${batch.id}.json`), JSON.stringify(batch));
+		await writeFile(join(journals, `${batch.id}.log`), '{"move":0,"done":true}\n');
+
+		// Act
+		const [loaded] = await Journal.load(journals);
+
+		// Assert
+		expect(loaded).toEqual({
+			journal: expect.objectContaining({ batch }),
+			events: [{ move: 0, done: true }]
+		});
+	});
+
+	it('should skip a plan with nothing in it', async () => {
+		// Arrange
+		await mkdir(journals, { recursive: true });
+		await writeFile(join(journals, '0000-empty.plan'), '');
+
+		// Act
+		const loaded = await Journal.load(journals);
+
+		// Assert
+		expect(loaded).toEqual([]);
 	});
 
 	it('should close a log it never wrote', async () => {
@@ -749,6 +824,7 @@ describe('recover', () => {
 
 		// Act
 		const [result] = await recover(journals);
+		assert(result);
 
 		// Assert
 		expect(result.back.map((entry) => entry.id)).toEqual(['dsc_1']);
@@ -770,6 +846,7 @@ describe('recover', () => {
 
 		// Act
 		const [result] = await recover(journals);
+		assert(result);
 
 		// Assert
 		expect(result.forward.map((entry) => entry.id)).toEqual(['dsc_1']);
@@ -792,6 +869,7 @@ describe('recover', () => {
 
 		// Act
 		const [result] = await recover(journals);
+		assert(result);
 
 		// Assert
 		expect(result.forward).toEqual([]);
@@ -886,6 +964,7 @@ describe('recover', () => {
 
 		// Act
 		const [result] = await recover(journals);
+		assert(result);
 
 		// Assert
 		expect(result.back.map((entry) => entry.id)).toEqual(['dsc_1']);
@@ -999,7 +1078,9 @@ describe('recover', () => {
 		// Arrange
 		await files({ 'DSC_1.JPG': 'jpeg' });
 		await move({ dsc_1: 'hot' });
-		const [{ journal }] = await Journal.load(journals);
+		const [loaded] = await Journal.load(journals);
+		assert(loaded);
+		const { journal } = loaded;
 		await writeFile(join(journals, `${journal.batch.id}.log`), '{"move":0,"comm', { flag: 'a' });
 
 		// Act

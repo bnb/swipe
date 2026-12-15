@@ -1,3 +1,4 @@
+import { elementAt } from './element-at.ts';
 import type { Item, ItemChanges } from './types.ts';
 
 export const rawExtensions = new Set([
@@ -108,21 +109,32 @@ export function pairFiles(paths: Iterable<string>): Item[] {
  * sit in one folder, so its item is final when that folder is, and merging every folder's items
  * in any order gives what `pairFiles` gives for the whole listing.
  */
-export function mergeItems(list: readonly Item[], added: readonly Item[]): Item[] {
+export const mergeItems = (list: readonly Item[], added: readonly Item[]): Item[] =>
+	finish(merging(list, added));
+
+/** Items a stepped list operation goes through between steps. */
+const stepItems = 2000;
+
+/** `mergeItems` a step at a time; see `applyingChanges`. */
+function* merging(list: readonly Item[], added: readonly Item[]): Generator<void, Item[]> {
 	const merged: Item[] = [];
 	let from = 0;
+	let stepAt = stepItems;
 	for (const item of added) {
 		let low = from;
 		let high = list.length;
 		while (low < high) {
 			const middle = (low + high) >>> 1;
-			if (byId(list[middle], item) < 0) low = middle + 1;
+			if (byId(elementAt(list, middle), item) < 0) low = middle + 1;
 			else high = middle;
 		}
-		for (; from < low; from++) merged.push(list[from]);
+		for (; from < low; from++) merged.push(elementAt(list, from));
 		merged.push(item);
+		if (merged.length < stepAt) continue;
+		stepAt = merged.length + stepItems;
+		yield;
 	}
-	for (; from < list.length; from++) merged.push(list[from]);
+	for (; from < list.length; from++) merged.push(elementAt(list, from));
 	return merged;
 }
 
@@ -130,11 +142,49 @@ export function mergeItems(list: readonly Item[], added: readonly Item[]): Item[
  * Takes in what changed and gives a sorted list the same items `pairFiles` gives for the files
  * as they are now. `added` must be in list order, as `Pairer.changes` gives it.
  */
-export function applyChanges(list: readonly Item[], changes: ItemChanges): Item[] {
+export const applyChanges = (list: readonly Item[], changes: ItemChanges): Item[] =>
+	finish(applyingChanges(list, changes));
+
+/**
+ * `applyChanges` a step at a time: it stops every couple of thousand items, so main can let
+ * other work in while a list of 50,000 is rebuilt, and returns the list.
+ */
+export function* applyingChanges(
+	list: readonly Item[],
+	changes: ItemChanges
+): Generator<void, Item[]> {
 	const gone = new Set(changes.removed);
 	const now = new Map(changes.changed.map((item) => [item.id, item]));
-	const kept = list.flatMap((item) => (gone.has(item.id) ? [] : [now.get(item.id) ?? item]));
-	return mergeItems(kept, changes.added);
+	const kept: Item[] = [];
+	for (const [index, item] of list.entries()) {
+		if (!gone.has(item.id)) kept.push(now.get(item.id) ?? item);
+		if (index % stepItems === stepItems - 1) yield;
+	}
+	return yield* merging(kept, changes.added);
+}
+
+/** Runs a stepped operation through in one go. */
+function finish<T>(steps: Generator<void, T>): T {
+	let step = steps.next();
+	while (!step.done) step = steps.next();
+	return step.value;
+}
+
+/**
+ * `changes` in parts of at most `size` photos from each list, so a move of thousands is taken
+ * in a part at a time. An id is in one list only, so applying the parts in turn gives what
+ * applying them all at once does.
+ */
+export function* inParts(changes: ItemChanges, size: number): Generator<ItemChanges> {
+	const { added, removed, changed } = changes;
+	const longest = Math.max(added.length, removed.length, changed.length);
+	for (let from = 0; from < longest; from += size) {
+		yield {
+			added: added.slice(from, from + size),
+			removed: removed.slice(from, from + size),
+			changed: changed.slice(from, from + size)
+		};
+	}
 }
 
 const sameItem = (a: Item, b: Item) =>

@@ -1,8 +1,9 @@
 import { constants, type Stats } from 'node:fs';
 import { access, open, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import { imageSize } from 'image-size';
-import { applyChanges, mergeItems } from '../shared/pairing.ts';
+import { applyingChanges, mergeItems } from '../shared/pairing.ts';
 import type { ImageSource, Item, ItemChanges, ItemMeta, Prepared } from '../shared/types.ts';
 import { PreviewCache } from './cache.ts';
 import { isWithin } from './confine.ts';
@@ -90,10 +91,15 @@ export class Folder {
 
 	/**
 	 * Takes in photos that came, went or changed files. Photos whose JPEG and RAW are the same keep
-	 * what was prepared for them; the rest are prepared again when asked.
+	 * what was prepared for them; the rest are prepared again when asked. The list is rebuilt a
+	 * step at a time, letting other work in, and swapped in whole, so call this for one change at
+	 * a time.
 	 */
-	applyChanges(changes: ItemChanges): void {
-		this.items = applyChanges(this.items, changes);
+	async applyChanges(changes: ItemChanges): Promise<void> {
+		const steps = applyingChanges(this.items, changes);
+		let step = steps.next();
+		for (; !step.done; step = steps.next()) await setImmediate();
+		this.items = step.value;
 		const after = new Map(changes.changed.map((item) => [item.id, item]));
 		for (const id of [...changes.removed, ...after.keys()]) {
 			const before = this.#byId.get(id);

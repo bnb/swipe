@@ -100,8 +100,8 @@ describe('decoderPool', () => {
 
 		// Assert
 		expect(FakeWorker.all).toHaveLength(2);
-		expect(FakeWorker.all[0].terminated).toBe(true);
-		expect(FakeWorker.all[1].handled).toEqual(['c']);
+		expect(FakeWorker.all[0]?.terminated).toBe(true);
+		expect(FakeWorker.all[1]?.handled).toEqual(['c']);
 	});
 
 	it('should never retire a worker with pictures in flight', async () => {
@@ -114,7 +114,7 @@ describe('decoderPool', () => {
 		// Assert
 		await expect(both).resolves.toHaveLength(2);
 		expect(FakeWorker.all).toHaveLength(1);
-		expect(FakeWorker.all[0].terminated).toBe(false);
+		expect(FakeWorker.all[0]?.terminated).toBe(false);
 	});
 
 	it('should give each worker it hires a port, and hand on the other end', async () => {

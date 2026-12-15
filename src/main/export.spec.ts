@@ -80,6 +80,8 @@ describe('exportRatings', () => {
 		expect(result).toEqual({ written: 1, cleared: 1, failed: [] });
 		expect(await ratings()).toEqual({ 'DSC_0001.xmp': 5, 'DSC_0002.xmp': 0 });
 		expect(data.exported).toEqual({ dsc_0001: 5 });
+		// exiftool keeps a `<name>_original` copy of a file it rewrites unless told not to.
+		expect((await readdir(photos)).filter((name) => name.endsWith('_original'))).toEqual([]);
 	});
 
 	it('should leave an undecided photo named constructor alone', async () => {

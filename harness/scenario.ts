@@ -6,6 +6,7 @@ import { basename, dirname, join, relative } from 'node:path';
 import { ExifTool } from 'exiftool-vendored';
 import { listFiles } from '../src/main/index/list.ts';
 import type { AppState } from '../src/shared/harness.ts';
+import { elementAt } from '../src/shared/element-at.ts';
 import { own } from '../src/shared/own.ts';
 import { itemId } from '../src/shared/pairing.ts';
 import type { Decision } from '../src/shared/types.ts';
@@ -171,7 +172,7 @@ export async function readSidecars(dir: string): Promise<Record<string, number |
 	try {
 		const names = (await readdir(dir)).filter((name) => name.endsWith('.xmp'));
 		const tags = await Promise.all(names.map((name) => exiftool.read(join(dir, name))));
-		return Object.fromEntries(names.map((name, index) => [name, tags[index].Rating]));
+		return Object.fromEntries(names.map((name, index) => [name, elementAt(tags, index).Rating]));
 	} finally {
 		await exiftool.end();
 	}
