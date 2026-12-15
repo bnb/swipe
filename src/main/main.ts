@@ -29,8 +29,15 @@ import { servedPath } from './serve.ts';
 import { startup } from './startup.ts';
 import { Store } from './store.ts';
 
+// Set by every harness, e2e and perf launch (harness/session.ts).
+const harness = Boolean(process.env.SWIPE_HARNESS);
+
 // Tests and the harness run with their own data directory so they never touch real culls.
 if (process.env.SWIPE_USER_DATA) app.setPath('userData', process.env.SWIPE_USER_DATA);
+
+// A harness run stays behind whatever is in use: no Dock icon, and the app never becomes the
+// active one. It has to be set before launch finishes, or macOS has already activated the app.
+if (harness && process.platform === 'darwin') app.setActivationPolicy('accessory');
 
 // Squirrel runs the app with install/uninstall flags on Windows; nothing to show then. The
 // single-instance lock is per data directory, so it comes after the harness picks one.
@@ -88,7 +95,7 @@ const shoot = new Shoot({
 	onItems: (batch) => window?.webContents.send('folder-items', batch),
 	onChanged: (changes) => window?.webContents.send('folder-changed', changes),
 	onMoveProgress: (done, total) => window?.webContents.send('move-progress', done, total),
-	moveStepDelayMs: process.env.SWIPE_HARNESS ? Number(process.env.SWIPE_MOVE_STEP_DELAY_MS ?? 0) : 0
+	moveStepDelayMs: harness ? Number(process.env.SWIPE_MOVE_STEP_DELAY_MS ?? 0) : 0
 });
 
 ipcMain.handle('pick-folder', async () => {
@@ -219,14 +226,12 @@ function createWindow() {
 		webPreferences: {
 			preload: join(__dirname, 'preload.cjs'),
 			// The harness drives a window that may sit behind others; it still needs real frames.
-			backgroundThrottling: !process.env.SWIPE_HARNESS,
-			additionalArguments: process.env.SWIPE_HARNESS ? ['--swipe-harness'] : []
+			backgroundThrottling: !harness,
+			additionalArguments: harness ? ['--swipe-harness'] : []
 		}
 	});
 	// A harness window that took focus would get whatever is typed on the desktop as it runs.
-	window.once('ready-to-show', () =>
-		process.env.SWIPE_HARNESS ? window?.showInactive() : window?.show()
-	);
+	window.once('ready-to-show', () => (harness ? window?.showInactive() : window?.show()));
 	window.webContents.once('did-finish-load', () => {
 		loaded = true;
 		openPath(pendingPath ?? pathFromArgs(process.argv));
