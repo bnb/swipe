@@ -140,7 +140,7 @@ const fromSnapshot = (path: string, { itemCount, decisions, exported }: Snapshot
 
 function countAll(decisions: Decisions): Record<Decision, number> {
 	const counts = { hot: 0, not: 0, super: 0 };
-	for (const id in decisions) counts[decisions[id].decision]++;
+	for (const { decision } of Object.values(decisions)) counts[decision]++;
 	return counts;
 }
 

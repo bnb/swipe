@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { assert, describe, expect, it } from 'vitest';
 import type { ImageSource, Item } from '../../shared/types.ts';
 import type { Decode } from './decoders.ts';
 import { fit, orient, quarterTurn } from './fit.ts';
@@ -298,11 +298,13 @@ describe('ImageCache', () => {
 		// Arrange
 		const { images, bitmaps } = cache();
 		const list = items(3, true);
+		const [first, second] = list;
+		assert(first && second);
 		images.focus(list, 0, false);
 		await settle();
 
 		// Act
-		images.forget({ removed: ['p2'], changed: [list[0], { ...list[1], raw: undefined }] });
+		images.forget({ removed: ['p2'], changed: [first, { ...second, raw: undefined }] });
 		images.focus(list, 0, false);
 		await settle();
 
@@ -312,7 +314,7 @@ describe('ImageCache', () => {
 		expect(decoded('p0')).toHaveLength(1);
 		expect(decoded('p1')).toHaveLength(2);
 		expect(decoded('p2')).toHaveLength(2);
-		expect(decoded('p1')[0].closed).toBe(true);
+		expect(decoded('p1')[0]?.closed).toBe(true);
 		expect(images.get('p1', 'jpeg')?.state).toBe('ready');
 	});
 
@@ -455,16 +457,17 @@ describe('orient', () => {
 		(orientation) => {
 			// Arrange
 			const [width, height] = [400, 600];
-			const stored = quarterTurn(orientation) ? [height, width] : [width, height];
+			const stored: [number, number] = quarterTurn(orientation) ? [height, width] : [width, height];
 
 			// Act
 			const transform = orient(orientation, width, height);
-			const corners = [
+			const points: [number, number][] = [
 				[0, 0],
 				[stored[0], 0],
 				[0, stored[1]],
 				[stored[0], stored[1]]
-			].map((point) => apply(transform, point).join(','));
+			];
+			const corners = points.map((point) => apply(transform, point).join(','));
 
 			// Assert
 			expect(corners.toSorted()).toEqual(['0,0', '0,600', '400,0', '400,600']);
@@ -473,6 +476,9 @@ describe('orient', () => {
 });
 
 /** Where a canvas transform puts a point. */
-function apply([a, b, c, d, e, f]: number[], [x, y]: number[]): number[] {
+function apply(
+	[a, b, c, d, e, f]: ReturnType<typeof orient>,
+	[x, y]: [number, number]
+): [number, number] {
 	return [a * x + c * y + e, b * x + d * y + f];
 }

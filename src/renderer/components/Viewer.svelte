@@ -26,7 +26,9 @@
 	$effect(() => {
 		const [first] = canvases;
 		if (!first) return;
+		// It watches one canvas, so each call has that canvas's entry.
 		const observer = new ResizeObserver(([entry]) => {
+			if (!entry) return;
 			const box = entry.devicePixelContentBoxSize?.[0];
 			size = box
 				? { width: box.inlineSize, height: box.blockSize }
@@ -42,8 +44,8 @@
 	/** Draws `bitmap` centred on one canvas, which marks what it now holds. */
 	function draw(layer: number, bitmap: ImageBitmap, key: string): void {
 		const canvas = canvases[layer];
-		const context = canvas.getContext('2d');
-		if (!context) return;
+		const context = canvas?.getContext('2d');
+		if (!canvas || !context) return;
 		context.clearRect(0, 0, canvas.width, canvas.height);
 		const scale = Math.min(canvas.width / bitmap.width, canvas.height / bitmap.height);
 		const width = bitmap.width * scale;

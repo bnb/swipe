@@ -41,7 +41,7 @@ describe('planMoves', () => {
 		const plan = planMoves(items, decisions({ dsc_0001: 'hot' }), defaultMoveFolders, sizes);
 
 		// Assert
-		expect(plan.moves[0].files.map((file) => file.from)).toEqual([
+		expect(plan.moves[0]?.files.map((file) => file.from)).toEqual([
 			'DSC_0001.JPG',
 			'DSC_0001.NEF',
 			'DSC_0001.XMP'
@@ -71,8 +71,8 @@ describe('planMoves', () => {
 		);
 
 		// Assert
-		expect(plan.moves[0].files[0]).toMatchObject({ from: 'hot/A.JPG', to: 'not/A.JPG' });
-		expect(plan.moves[0].newId).toBe('not/a');
+		expect(plan.moves[0]?.files[0]).toMatchObject({ from: 'hot/A.JPG', to: 'not/A.JPG' });
+		expect(plan.moves[0]?.newId).toBe('not/a');
 	});
 
 	it('should keep card subfolders under the decision folder, so same names from two folders both move', () => {
@@ -89,7 +89,7 @@ describe('planMoves', () => {
 		);
 
 		// Assert
-		expect(plan.moves.map((move) => [move.files[0].to, move.newId])).toEqual([
+		expect(plan.moves.map((move) => [move.files[0]?.to, move.newId])).toEqual([
 			['hot/DCIM/100MSDCF/DSC_1.JPG', 'hot/dcim/100msdcf/dsc_1'],
 			['hot/DCIM/101MSDCF/DSC_1.JPG', 'hot/dcim/101msdcf/dsc_1'],
 			['hot/DCIM/102MSDCF/DSC_1.JPG', 'hot/dcim/102msdcf/dsc_1']
@@ -141,7 +141,7 @@ describe('planMoves', () => {
 		);
 
 		// Assert
-		expect(plan.moves[0].files.slice(-2)).toEqual([
+		expect(plan.moves[0]?.files.slice(-2)).toEqual([
 			{ from: 'DCIM/._DSC_1.JPG', to: 'hot/DCIM/._DSC_1.JPG', optional: true },
 			{ from: 'DCIM/._DSC_1.THM', to: 'hot/DCIM/._DSC_1.THM', optional: true }
 		]);
@@ -175,7 +175,7 @@ describe('planMoves', () => {
 		);
 
 		// Assert
-		expect(plan.moves[0].files[0].to).toBe('rejects/A.JPG');
+		expect(plan.moves[0]?.files[0]?.to).toBe('rejects/A.JPG');
 	});
 
 	it('should total photos and bytes per decision', () => {

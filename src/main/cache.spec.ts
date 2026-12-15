@@ -222,9 +222,12 @@ describe('PreviewCache.ensure', () => {
 		expect(entries).toBe(1);
 	});
 
-	it('should start empty when its index is unreadable', async () => {
+	it.each([
+		['cut off', '{"version":1,"keys":['],
+		['missing sizes', '{"version":1,"keys":["a"],"bytes":[]}']
+	])('should start empty when its index is unreadable (%s)', async (_, index) => {
 		// Arrange
-		await writeFile(join(dir, 'index.json'), '{"version":1,"keys":[');
+		await writeFile(join(dir, 'index.json'), index);
 		const cache = open(1000);
 
 		// Act

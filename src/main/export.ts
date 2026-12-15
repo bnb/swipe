@@ -88,7 +88,7 @@ export async function exportRatings(
 			jobs.filter((_, index) => present[index]),
 			(job) =>
 				write(job, (path, rating) =>
-					exiftool.write(path, { Rating: rating }, ['-overwrite_original'])
+					exiftool.write(path, { Rating: rating }, { writeArgs: ['-overwrite_original'] })
 				),
 			{ concurrency: exiftool.options.maxProcs }
 		)
