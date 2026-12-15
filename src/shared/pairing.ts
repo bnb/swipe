@@ -62,6 +62,32 @@ export const naturally = (a: string, b: string) =>
 
 const byId = (a: Item, b: Item) => naturally(a.id, b.id);
 
+/** A photo's chosen files: the first JPEG and the first RAW in name order. */
+interface Files {
+	jpeg: string | undefined;
+	raw: string | undefined;
+}
+
+/** Keeps the first file of each kind in name order, so the choice doesn't depend on readdir order. */
+function choose(files: Files, kind: 'jpeg' | 'raw', path: string): void {
+	const current = files[kind];
+	if (current === undefined || naturally(path, current) < 0) files[kind] = path;
+}
+
+/**
+ * An item, made whole at once with every field in one order, so every item has one shape and none
+ * changes after. Adding fields as files were found gave a shape per mix and order of files (a RAW
+ * listed before its JPEG, a sidecar or not), which made V8's reads of items megamorphic when
+ * sorting, merging and planning moves. The JPEG names the photo, or the RAW if there's none.
+ */
+const newItem = (id: string, { jpeg, raw }: Files, sidecars: string[] | undefined): Item => ({
+	id,
+	name: split(splitPath((jpeg ?? raw)!).name).base,
+	jpeg,
+	raw,
+	sidecars: sidecars?.toSorted(naturally)
+});
+
 /**
  * Groups a folder's files (paths relative to it, `/`-separated) into items: a JPEG and a RAW
  * with the same basename in the same folder, ignoring case, become one item. Other files whose
@@ -70,7 +96,7 @@ const byId = (a: Item, b: Item) => naturally(a.id, b.id);
  * order, which is shooting order for every camera that numbers frames.
  */
 export function pairFiles(paths: Iterable<string>): Item[] {
-	const items = new Map<string, Item>();
+	const photos = new Map<string, Files>();
 	const others: { dir: string; name: string; path: string }[] = [];
 	for (const path of paths) {
 		const { dir, name } = splitPath(path);
@@ -82,25 +108,21 @@ export function pairFiles(paths: Iterable<string>): Item[] {
 			continue;
 		}
 		const id = join(dir, base).toLowerCase();
-		const item = items.get(id) ?? { id, name: base };
-		// Keep the first file of each kind in name order, so the choice doesn't depend on readdir order.
-		const current = item[kind];
-		if (current === undefined || naturally(path, current) < 0) item[kind] = path;
-		items.set(id, item);
+		const files = photos.get(id) ?? { jpeg: undefined, raw: undefined };
+		choose(files, kind, path);
+		photos.set(id, files);
 	}
+	const sidecars = new Map<string, string[]>();
 	for (const { dir, name, path } of others) {
 		// The longest basename wins: `DSC_1.NEF.xmp` belongs to DSC_1, not to a photo called DSC.
 		for (let dot = name.lastIndexOf('.'); dot > 0; dot = name.lastIndexOf('.', dot - 1)) {
-			const item = items.get(join(dir, name.slice(0, dot)).toLowerCase());
-			if (!item) continue;
-			item.sidecars = [...(item.sidecars ?? []), path].toSorted(naturally);
+			const id = join(dir, name.slice(0, dot)).toLowerCase();
+			if (!photos.has(id)) continue;
+			sidecars.set(id, [...(sidecars.get(id) ?? []), path]);
 			break;
 		}
 	}
-	for (const item of items.values()) {
-		item.name = split(splitPath(item.jpeg ?? item.raw ?? item.name).name).base;
-	}
-	return [...items.values()].toSorted(byId);
+	return [...photos].map(([id, files]) => newItem(id, files, sidecars.get(id))).toSorted(byId);
 }
 
 /**
@@ -281,20 +303,13 @@ export class Pairer {
 	#item(id: string): Item | undefined {
 		const files = this.#photos.get(id);
 		if (!files) return undefined;
-		const item: Item = { id, name: '' };
-		for (const path of files) {
-			const kind = rawExtensions.has(split(path).ext) ? 'raw' : 'jpeg';
-			const current = item[kind];
-			if (current !== undefined && naturally(path, current) > 0) continue;
-			item[kind] = path;
-			// The JPEG names the photo, or the RAW if there's none.
-			if (kind === 'jpeg' || item.jpeg === undefined) item.name = split(splitPath(path).name).base;
-		}
+		const chosen: Files = { jpeg: undefined, raw: undefined };
+		for (const path of files)
+			choose(chosen, rawExtensions.has(split(path).ext) ? 'raw' : 'jpeg', path);
 		const sidecars = [...(this.#byPrefix.get(id) ?? [])].filter(
 			(other) => this.#owners(other)[0] === id
 		);
-		if (sidecars.length > 0) item.sidecars = sidecars.toSorted(naturally);
-		return item;
+		return newItem(id, chosen, sidecars.length > 0 ? sidecars : undefined);
 	}
 }
 

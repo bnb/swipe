@@ -41,6 +41,24 @@ const skipped = (path: string) =>
 		return part.startsWith('.') || (folder && packageExtensions.test(part));
 	});
 
+/** What one reported path holds now: its files, a folder to look under, or a file that went. */
+interface Look {
+	files: string[];
+	folder: string | undefined;
+	gone: string | undefined;
+}
+
+/**
+ * A look with every field set, so all of a check's looks share one shape: after a move the index
+ * process looks at every moved file, and looks of three shapes kept deoptimizing `#look` on a
+ * wrong map.
+ */
+const newLook = (files: string[], folder?: string, gone?: string): Look => ({
+	files,
+	folder,
+	gone
+});
+
 export class FolderWatch {
 	readonly #root: string;
 	readonly #pairer: Pairer;
@@ -138,12 +156,11 @@ export class FolderWatch {
 	}
 
 	/** What's at one reported path now: a file, a folder's files, or nothing. */
-	async #lookAt(path: string): Promise<{ files: string[]; folder?: string; gone?: string }> {
+	async #lookAt(path: string): Promise<Look> {
 		const info = await stat(join(this.#root, path)).catch(() => undefined);
-		if (info?.isFile()) return { files: [path] };
-		if (!info)
-			return this.#pairer.has(path) ? { files: [], gone: path } : { files: [], folder: path };
-		if (packageExtensions.test(path)) return { files: [], folder: path };
+		if (info?.isFile()) return newLook([path]);
+		if (!info) return this.#pairer.has(path) ? newLook([], undefined, path) : newLook([], path);
+		if (packageExtensions.test(path)) return newLook([], path);
 		const files: string[] = [];
 		try {
 			for await (const part of walk(join(this.#root, path)))
@@ -151,7 +168,7 @@ export class FolderWatch {
 		} catch {
 			// Gone while it was walked, or not a folder: it counts as gone.
 		}
-		return { files, folder: path };
+		return newLook(files, path);
 	}
 
 	/**

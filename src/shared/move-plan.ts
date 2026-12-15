@@ -64,6 +64,24 @@ const dirOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastInd
 const baseOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 const under = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
 
+/**
+ * A planned file with every field set, in one order, so the move's checks read one shape. Files
+ * given only the fields they had came in four shapes. Unset fields stay out of the journal,
+ * which is JSON.
+ */
+const plannedFile = (
+	from: string,
+	to: string,
+	known: FileInfo | undefined,
+	optional: boolean
+): PlannedFile => ({
+	from,
+	to,
+	bytes: known?.bytes,
+	mtimeMs: known?.mtimeMs,
+	optional: optional || undefined
+});
+
 /** The AppleDouble file (`._name`) macOS keeps a file's metadata in on exFAT, FAT and the like. */
 const appleDoubleOf = (path: string) => under(dirOf(path), `._${baseOf(path)}`);
 
@@ -121,20 +139,22 @@ export function planMoves(
 		}
 		const written = sidecarName(item).toLowerCase();
 		const files = [...byName].map(([lower, from]): PlannedFile => {
-			const file: PlannedFile = { from, to: `${into}/${baseOf(from)}` };
 			// The move rewrites this sidecar with the ratings just before it runs, so its size and time
 			// are expected to change.
 			const known = lower === written ? undefined : info(from);
-			if (known) Object.assign(file, { bytes: known.bytes, mtimeMs: known.mtimeMs });
-			if (from !== item.jpeg && from !== item.raw) file.optional = true;
-			return file;
+			return plannedFile(
+				from,
+				`${into}/${baseOf(from)}`,
+				known,
+				from !== item.jpeg && from !== item.raw
+			);
 		});
 		// AppleDouble files go last: on macOS, copying a photo onto exFAT can make one for it, which
 		// this one then replaces. They change with any metadata write, so size and time aren't kept.
 		for (const from of byName.values()) {
 			const appleDouble = appleDoubleOf(from);
 			if (info(appleDouble))
-				files.push({ from: appleDouble, to: `${into}/${baseOf(appleDouble)}`, optional: true });
+				files.push(plannedFile(appleDouble, `${into}/${baseOf(appleDouble)}`, undefined, true));
 		}
 		// Listed paths never climb out of the folder; a plan that does is refused, not trusted.
 		if ([...byName.values()].some((path) => !safeRelative(path))) {

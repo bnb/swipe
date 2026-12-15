@@ -78,7 +78,7 @@ export class ImageCache {
 	 * The last size seen of each variant. A card's photos are mostly one size, so it stands in
 	 * for pictures not asked for yet when the window's bytes are counted.
 	 */
-	#typical: Partial<Record<Variant, ImageSource | null>> = {};
+	#typical: Partial<Record<Variant, ImageSource | null>> = { jpeg: undefined, raw: undefined };
 	#wanted: { item: Item; variant: Variant }[] = [];
 	#inflight = 0;
 	#disposed = false;
@@ -173,7 +173,14 @@ export class ImageCache {
 	#ask(item: Item): Asked {
 		let asked = this.#asked.get(item.id);
 		if (asked) return asked;
-		asked = { item, sources: {} };
+		// Every field from the start, so each photo's record keeps one shape as its answers arrive.
+		asked = {
+			item,
+			prepared: undefined,
+			preview: undefined,
+			meta: undefined,
+			sources: { jpeg: undefined, raw: undefined }
+		};
 		this.#asked.set(item.id, asked);
 		void this.#readMeta(asked);
 		return asked;
