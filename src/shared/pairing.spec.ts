@@ -1,8 +1,9 @@
 import { fc, it } from '@fast-check/vitest';
 import { describe, expect } from 'vitest';
-import type { Item } from './types.ts';
+import type { Item, ItemChanges } from './types.ts';
 import {
 	applyChanges,
+	foldChanges,
 	inParts,
 	itemId,
 	jpegExtensions,
@@ -419,6 +420,39 @@ describe('applyChanges', () => {
 		// Assert
 		expect(next).toEqual(pairFiles([...files.filter((file) => !went.includes(file)), ...came]));
 	});
+});
+
+describe('foldChanges', () => {
+	it.prop([filesComingAndGoing()])(
+		'should always give the list applying each change in turn does',
+		({ start, batches }) => {
+			// Arrange
+			const pairer = new Pairer();
+			pairer.add(start);
+			const first = applyChanges([], pairer.changes());
+			const all: ItemChanges[] = [];
+			let inTurn = first;
+			for (const batch of batches) {
+				for (const [path, present] of batch) {
+					if (present) pairer.add([path]);
+					else pairer.remove([path]);
+				}
+				const changes = pairer.changes();
+				all.push(changes);
+				inTurn = applyChanges(inTurn, changes);
+			}
+			const listed = new Set(first.map((item) => item.id));
+
+			// Act
+			const once = applyChanges(
+				first,
+				foldChanges(all, (id) => listed.has(id))
+			);
+
+			// Assert
+			expect(once).toEqual(inTurn);
+		}
+	);
 });
 
 describe('inParts', () => {

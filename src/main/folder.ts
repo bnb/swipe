@@ -127,6 +127,11 @@ export class Folder {
 		}
 	}
 
+	/** Whether a photo is in the folder's list. */
+	has(id: string): boolean {
+		return this.#byId.has(id);
+	}
+
 	/** What the window needs to show a photo's JPEG. No exiftool: only its first bytes are read. */
 	prepare(id: string): Promise<Prepared> {
 		return this.#once(id, 'prepare', () => this.#prepare(id));

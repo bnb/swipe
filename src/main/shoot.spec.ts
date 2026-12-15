@@ -2,7 +2,7 @@ import { appendFile, chmod, link, mkdtemp, readdir, rm, writeFile } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setImmediate, setTimeout as sleep } from 'node:timers/promises';
-import { afterAll, afterEach, assert, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultMoveFolders } from '../shared/move-plan.ts';
 import type { FolderChanges, FolderItems, Item, ItemMeta } from '../shared/types.ts';
 import { testExifTool } from '../../test/exiftool.ts';
@@ -272,6 +272,39 @@ describe('Shoot watching', () => {
 			}
 		]);
 		expect(shoot.folder?.items.map((item) => item.id)).toContain('dsc_0003');
+	});
+
+	it('should take in changes heard while the list is rebuilt in one rebuild, and pass each on', async () => {
+		// Arrange
+		await shoot.open(photos);
+		await shoot.idle();
+		const folder = shoot.folder;
+		assert(folder && local);
+		const rebuilds = vi.spyOn(folder, 'applyChanges');
+		const listing = local.requests.findLast((request) => 'root' in request);
+		assert(listing);
+		const heard = ['DSC_0007', 'DSC_0008', 'DSC_0009'].map((name) => ({
+			added: [{ id: name.toLowerCase(), name, jpeg: `${name}.JPG` }],
+			removed: [],
+			changed: []
+		}));
+
+		// Act: the index process sends them back to back, as a move does.
+		for (const each of heard) local.emit('message', { id: listing.id, changes: each });
+		await shoot.idle();
+
+		// Assert
+		expect(rebuilds).toHaveBeenCalledTimes(1);
+		expect(shoot.folder?.items.map((item) => item.id)).toEqual([
+			'dsc_0001',
+			'dsc_0002',
+			'dsc_0007',
+			'dsc_0008',
+			'dsc_0009'
+		]);
+		expect(changes).toEqual(
+			heard.map(({ added, removed, changed }) => ({ path: photos, added, removed, changed }))
+		);
 	});
 
 	it('should stay quiet about files that are not photos', async () => {

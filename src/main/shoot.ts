@@ -8,6 +8,7 @@ import pMap from 'p-map';
 import { toColumns } from '../shared/decision-columns.ts';
 import { elementAt } from '../shared/element-at.ts';
 import { planMoves, validFolderName, type MovePlan } from '../shared/move-plan.ts';
+import { foldChanges } from '../shared/pairing.ts';
 import { own } from '../shared/own.ts';
 import type {
 	DecisionRecord,
@@ -89,6 +90,8 @@ export class Shoot {
 	#describing: Promise<unknown> = Promise.resolve();
 	/** Settles once every change heard of so far is in the open folder's list. */
 	#applying: Promise<void> = Promise.resolve();
+	/** Changes the index process saw that no rebuild of a folder's list has taken in yet, oldest first. */
+	#heard: { folder: Folder; changes: ItemChanges; heardAt?: number }[] = [];
 	#notices: Notice[] = [];
 	/** Lets the rest of a listing held for the window's first photo go on. */
 	#release = () => {};
@@ -454,29 +457,43 @@ export class Shoot {
 	}
 
 	/**
-	 * Takes in what the index process saw change in a folder it listed, one change after another,
-	 * since each rebuilds the list the last one left. A move's own changes go out with its result
-	 * instead.
+	 * Takes in what the index process saw change in a folder it listed. Each rebuild of the list takes
+	 * in every change heard since the one before, folded into one: a move of 45,000 photos is heard
+	 * as dozens of changes, and rebuilding the list of 50,000 for each one allocated gigabytes on
+	 * main. A move's own changes go out with its result instead.
 	 */
 	#changed(folder: Folder, changes: ItemChanges, heardAt?: number): void {
-		this.#applying = this.#applying.then(() => this.#apply(folder, changes, heardAt));
+		if (this.#heard.push({ folder, changes, heardAt }) > 1) return;
+		this.#applying = this.#applying.then(() => this.#apply());
 	}
 
-	async #apply(folder: Folder, changes: ItemChanges, heardAt?: number): Promise<void> {
-		const root = folder.path;
-		await folder.applyChanges(changes);
-		void this.deps.store.setItemCount(root, folder.items.length);
-		const { added, removed, changed } = changes;
-		emit({
-			watch: {
-				root,
-				added: added.length,
-				removed: removed.length,
-				changed: changed.length,
-				heardAt
+	async #apply(): Promise<void> {
+		const heard = this.#heard.splice(0);
+		for (const folder of new Set(heard.map((each) => each.folder))) {
+			const root = folder.path;
+			const its = heard.filter((each) => each.folder === folder);
+			await folder.applyChanges(
+				foldChanges(
+					its.map(({ changes }) => changes),
+					(id) => folder.has(id)
+				)
+			);
+			void this.deps.store.setItemCount(root, folder.items.length);
+			// The window rebuilds its own list for each, in order.
+			for (const { changes, heardAt } of its) {
+				const { added, removed, changed } = changes;
+				emit({
+					watch: {
+						root,
+						added: added.length,
+						removed: removed.length,
+						changed: changed.length,
+						heardAt
+					}
+				});
+				if (!this.#moving) this.deps.onChanged({ path: root, ...changes });
 			}
-		});
-		if (!this.#moving) this.deps.onChanged({ path: root, ...changes });
+		}
 	}
 
 	async close(): Promise<void> {
