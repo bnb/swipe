@@ -609,7 +609,11 @@ export async function perf(argv: string[]): Promise<void> {
 			(layout) => `${format(row.values[layout])}${row.over.includes(layout) ? ' !' : ''}`
 		),
 		format(row.limit),
-		row.enforce ? 'enforced' : 'report'
+		row.enforce === true
+			? 'enforced'
+			: row.enforce
+				? `enforced on ${row.enforce.join(', ')}`
+				: 'report'
 	]);
 	const widths = header.map((_, column) =>
 		Math.max(...[header, ...lines].map((line) => elementAt(line, column).length))
@@ -619,7 +623,7 @@ export async function perf(argv: string[]): Promise<void> {
 	}
 	const failed = failures(rows);
 	console.log(
-		`\n${count} photos. ${failed.length === 0 ? 'Every enforced budget held' : `Over enforced budgets: ${failed.map((row) => `${row.metric} (${row.over.join(', ')})`).join('; ')}`}. "!" is over budget. Report: ${reportDir}`
+		`\n${count} photos. ${failed.length === 0 ? 'Every enforced budget held' : `Over enforced budgets: ${failed.map((row) => `${row.metric} (${row.failing.join(', ')})`).join('; ')}`}. "!" is over budget. Report: ${reportDir}`
 	);
 	process.exitCode = failed.length > 0 ? 1 : 0;
 }

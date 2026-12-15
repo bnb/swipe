@@ -3,6 +3,7 @@ import { describe, expect } from 'vitest';
 import type { Item } from './types.ts';
 import {
 	applyChanges,
+	inParts,
 	itemId,
 	jpegExtensions,
 	mergeItems,
@@ -400,6 +401,69 @@ describe('applyChanges', () => {
 
 		// Assert
 		expect(next).toEqual(pairFiles(['B.JPG', 'C.JPG', 'D.JPG', 'D.NEF']));
+	});
+
+	it('should run every step through for lists longer than one step', () => {
+		// Arrange: more photos on each side than one step takes, as the window sees after a move.
+		const files = Array.from({ length: 5000 }, (_, index) => `P${index}.JPG`);
+		const went = files.filter((_, index) => index % 2 === 0);
+		const came = Array.from({ length: 5000 }, (_, index) => `Q${index}.JPG`);
+
+		// Act
+		const next = applyChanges(pairFiles(files), {
+			added: pairFiles(came),
+			removed: pairFiles(went).map((item) => item.id),
+			changed: []
+		});
+
+		// Assert
+		expect(next).toEqual(pairFiles([...files.filter((file) => !went.includes(file)), ...came]));
+	});
+});
+
+describe('inParts', () => {
+	it.prop([filesComingAndGoing(), fc.integer({ min: 1, max: 3 })])(
+		'should always give the list applying every change at once does, one part at a time',
+		({ start, batches }, size) => {
+			// Arrange
+			const pairer = new Pairer();
+			pairer.add(start);
+			let whole = applyChanges([], pairer.changes());
+			let inTurn = whole;
+
+			for (const batch of batches) {
+				for (const [path, present] of batch) {
+					if (present) pairer.add([path]);
+					else pairer.remove([path]);
+				}
+				const changes = pairer.changes();
+
+				// Act
+				for (const part of inParts(changes, size)) inTurn = applyChanges(inTurn, part);
+
+				// Assert
+				whole = applyChanges(whole, changes);
+				expect(inTurn).toEqual(whole);
+			}
+		}
+	);
+
+	it('should keep each part to the size asked', () => {
+		// Arrange
+		const changes = {
+			added: pairFiles(['C.JPG', 'D.JPG', 'E.JPG']),
+			removed: ['a', 'b'],
+			changed: []
+		};
+
+		// Act
+		const parts = [...inParts(changes, 2)];
+
+		// Assert
+		expect(parts).toEqual([
+			{ added: changes.added.slice(0, 2), removed: ['a', 'b'], changed: [] },
+			{ added: changes.added.slice(2), removed: [], changed: [] }
+		]);
 	});
 });
 

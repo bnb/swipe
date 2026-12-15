@@ -1,5 +1,4 @@
 import type { Meta, StoryObj } from '@storybook/svelte-vite';
-import { toColumns } from '../../shared/decision-columns.ts';
 import { defaultMoveFolders } from '../../shared/move-plan.ts';
 import MoveDialog from './MoveDialog.svelte';
 
@@ -59,7 +58,12 @@ export const Result: Story = {
 				folder: {
 					path: '/Volumes/Card',
 					items: [],
-					decisions: toColumns({}),
+					decisions: {
+						ids: [],
+						decisions: new Uint8Array(),
+						at: new Float64Array(),
+						ms: new Float64Array()
+					},
 					exported: 397,
 					canUndoMove: true,
 					complete: true

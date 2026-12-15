@@ -1,11 +1,12 @@
 // What `pnpm harness perf` holds swipe to, the same for paired, JPEG-only and RAW-only cards.
-// A budget starts as a report and is enforced by the change that meets it.
+// A budget starts as a report and is enforced by the change that meets it, on the layouts it meets.
+import type { CardLayout } from '../test/fixtures/generate.ts';
 
 export interface Budget {
 	/** The highest passing value. */
 	limit: number;
-	/** Whether going over fails the run, or is only reported. */
-	enforce: boolean;
+	/** Whether going over fails the run, or is only reported; a list enforces it on those layouts. */
+	enforce: boolean | readonly CardLayout[];
 	what: string;
 }
 
@@ -133,10 +134,11 @@ export const budgets = {
 		what: 'move of every decision on one volume, after its export, per photo (2 min for 45,000)'
 	},
 	moveMainLagMs: {
-		// Held back by what follows the batch: reading every journal back for undo, relisting 45,000
-		// photos and sending the result to the window, 21 to 119 ms at 50,000. The batch peaks near 17.
+		// Paired still reaches about 20 ms at 50,000, in the snapshot after the move, where 45,000
+		// decisions come out of the store's object in one task. Enforced on paired too once the store
+		// keeps decisions in a Map, in the follow-up to this change.
 		limit: 16,
-		enforce: false,
+		enforce: ['jpeg', 'raw'],
 		what: 'main event-loop delay from confirming a move to its result, max'
 	}
 } satisfies Record<string, Budget>;
@@ -150,9 +152,11 @@ export interface BudgetRow {
 	/** Each layout's value; missing where a layout doesn't measure it, like a warm JPEG-only cache. */
 	values: Record<string, number | undefined>;
 	limit: number;
-	enforce: boolean;
+	enforce: Budget['enforce'];
 	/** Layouts over the limit. */
 	over: string[];
+	/** Layouts over the limit where it's enforced. */
+	failing: string[];
 }
 
 /** Value at quantile `q` (0 to 1) of `values`, nearest rank; undefined when there are none. */
@@ -171,10 +175,14 @@ export function checkBudgets(byLayout: Record<string, Measured>): BudgetRow[] {
 		const over = Object.entries(values)
 			.filter(([, value]) => value !== undefined && value > budget.limit)
 			.map(([layout]) => layout);
-		return { metric, values, limit: budget.limit, enforce: budget.enforce, over };
+		const { enforce } = budget;
+		const failing = over.filter(
+			(layout) => enforce === true || (enforce !== false && enforce.some((on) => on === layout))
+		);
+		return { metric, values, limit: budget.limit, enforce, over, failing };
 	});
 }
 
-/** Rows that fail the run: enforced budgets some layout went over. */
+/** Rows that fail the run: budgets some layout went over where they're enforced. */
 export const failures = (rows: readonly BudgetRow[]): BudgetRow[] =>
-	rows.filter((row) => row.enforce && row.over.length > 0);
+	rows.filter((row) => row.failing.length > 0);
