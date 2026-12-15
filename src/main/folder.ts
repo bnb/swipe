@@ -145,11 +145,10 @@ export class Folder {
 	/**
 	 * Whether `path` really sits in the folder. A listed photo can be a symlink to anywhere; it moves
 	 * as a link, but what it points at outside the folder is never shown. The index process, which
-	 * serves the bytes, checks the same.
+	 * serves the bytes, checks the same. A file gone since it was found fails as one that can't be read.
 	 */
 	async #confined(path: string): Promise<boolean> {
-		const real = await Promise.all([realpath(this.path), realpath(path)]).catch(() => undefined);
-		return real !== undefined && isWithin(...real);
+		return isWithin(...(await Promise.all([realpath(this.path), realpath(path)])));
 	}
 
 	#once<T>(id: string, what: string, work: () => Promise<T>): Promise<T> {
