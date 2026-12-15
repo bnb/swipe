@@ -12,6 +12,7 @@ import {
 	type MenuItemConstructorOptions
 } from 'electron';
 import started from 'electron-squirrel-startup';
+import { ExifDateTime } from 'exiftool-vendored';
 import { toView } from '../shared/decision-columns.ts';
 import type {
 	DecisionRecord,
@@ -264,6 +265,12 @@ function start() {
 	});
 	buildMenu();
 	createWindow();
+	// Two first uses cost main a lot while the first photo of a 50,000-photo folder waited: the first
+	// swipe:// request compiles Node's fetch (undici) and Electron's net, 31 to 122 ms, and the first
+	// capture date sets up ICU's date formats, 13 to 21 ms. Doing both now, with no folder open, pays
+	// for them while the window loads its page and nothing waits on main.
+	void net.fetch(urlFor('')).catch(() => undefined);
+	ExifDateTime.fromEXIF('2026:01:01 00:00:00');
 	app.on('activate', () => {
 		if (!window) createWindow();
 	});
