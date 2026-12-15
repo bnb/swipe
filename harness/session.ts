@@ -90,15 +90,16 @@ export class AppSession {
 		});
 		this.page.on('pageerror', (error) => this.#console.push(`pageerror: ${error.message}`));
 		await this.page.waitForFunction(() => window.swipeHarness !== undefined);
-		// A window with keyboard focus gets whatever is typed on the desktop mid-run; Playwright's
-		// keys don't need it.
-		const focused = await this.app.evaluate(async ({ BrowserWindow }) => {
+		// A window with keyboard focus gets whatever is typed on the desktop mid-run, and an app in
+		// the Dock can become the active one in front of it; Playwright's keys need neither.
+		const { focused, inDock } = await this.app.evaluate(async ({ app, BrowserWindow }) => {
 			const [shown] = BrowserWindow.getAllWindows();
 			if (!shown) throw new Error('the app has no window');
 			while (!shown.isVisible()) await new Promise((resolve) => setTimeout(resolve, 10));
-			return shown.isFocused();
+			return { focused: shown.isFocused(), inDock: app.dock?.isVisible() ?? false };
 		});
 		if (focused) throw new Error('the app window took keyboard focus');
+		if (inDock) throw new Error('the app shows in the Dock, so it can come to the front');
 		this.#seenPaints = 0;
 		this.#blankFrames = 0;
 		this.#layoutShift = 0;

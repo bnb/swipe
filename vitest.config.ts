@@ -24,8 +24,8 @@ export default defineConfig({
 				'src/shared/harness.ts',
 				'**/*.spec.ts'
 			],
-			// Just under the lowest of three runs (99.88, 98.29, 99.76, 100).
-			thresholds: { statements: 99.85, branches: 98.2, functions: 99.75, lines: 99.9 }
+			// Just under the lowest of three runs (100, 98.47, 100, 100).
+			thresholds: { statements: 99.95, branches: 98.45, functions: 99.95, lines: 99.95 }
 		}
 	}
 });
