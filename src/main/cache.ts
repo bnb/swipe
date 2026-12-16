@@ -1,4 +1,4 @@
-import { access, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import * as nodeFiles from 'node:fs/promises';
 import { join } from 'node:path';
 import { elementAt } from '../shared/element-at.ts';
 import { emit } from './log.ts';
@@ -12,6 +12,12 @@ interface Saved {
 	keys: string[];
 	bytes: number[];
 }
+
+/** The file calls the cache makes, so a test can run it on files in memory. */
+export type CacheFiles = Pick<
+	typeof nodeFiles,
+	'access' | 'mkdir' | 'readdir' | 'readFile' | 'rename' | 'rm' | 'stat' | 'writeFile'
+>;
 
 const indexFile = 'index.json';
 /** How long the index waits after a change before it's written, so a burst writes it once. */
@@ -35,11 +41,13 @@ export class PreviewCache {
 	readonly dir: string;
 	readonly maxBytes: number;
 	readonly #tmp: string;
+	readonly #files: CacheFiles;
 
-	constructor(dir: string, maxBytes: number) {
+	constructor(dir: string, maxBytes: number, files: CacheFiles = nodeFiles) {
 		this.dir = dir;
 		this.maxBytes = maxBytes;
 		this.#tmp = join(dir, 'tmp');
+		this.#files = files;
 	}
 
 	static key({ dev, ino, size, mtimeMs }: Identity): string {
@@ -76,7 +84,7 @@ export class PreviewCache {
 		const bytes = index.get(key);
 		if (bytes !== undefined) {
 			try {
-				await access(path);
+				await this.#files.access(path);
 				index.delete(key);
 				index.set(key, bytes);
 				this.#changed();
@@ -89,12 +97,12 @@ export class PreviewCache {
 		const temp = join(this.#tmp, `${key}.tmp`);
 		try {
 			await write(temp);
-			await rename(temp, path);
+			await this.#files.rename(temp, path);
 		} catch (error) {
-			await rm(temp, { force: true });
+			await this.#files.rm(temp, { force: true });
 			throw error;
 		}
-		const size = (await stat(path)).size;
+		const size = (await this.#files.stat(path)).size;
 		this.#forget(index, key);
 		index.set(key, size);
 		this.#total += size;
@@ -107,11 +115,12 @@ export class PreviewCache {
 		this.#index ??= (async () => {
 			const started = performance.now();
 			// Temp files are leftovers from a crash mid-write, never valid previews.
-			await rm(this.#tmp, { recursive: true, force: true });
-			await mkdir(this.#tmp, { recursive: true });
+			await this.#files.rm(this.#tmp, { recursive: true, force: true });
+			await this.#files.mkdir(this.#tmp, { recursive: true });
 			const index = new Map<string, number>();
 			// A missing or unreadable index starts the cache empty; the sweep clears its files.
-			const saved = await readFile(join(this.dir, indexFile), 'utf8')
+			const saved = await this.#files
+				.readFile(join(this.dir, indexFile), 'utf8')
 				.then((text) => JSON.parse(text) as Saved)
 				.catch(() => undefined);
 			if (saved?.version === 1 && saved.keys.length === saved.bytes.length) {
@@ -135,13 +144,13 @@ export class PreviewCache {
 	 * by an older cache layout. Runs after the index is ready, so nothing waits on the listing.
 	 */
 	async #sweep(index: Map<string, number>): Promise<void> {
-		const files = await readdir(this.dir).catch(() => []);
+		const files = await this.#files.readdir(this.dir).catch(() => []);
 		const orphans = files.filter((file) => {
 			if (file === indexFile || file === 'tmp') return false;
 			const key = file.replace(/\.jpg$/, '');
 			return !index.has(key) && !this.#pending.has(key);
 		});
-		await Promise.all(orphans.map((file) => rm(join(this.dir, file), { force: true })));
+		await Promise.all(orphans.map((file) => this.#files.rm(join(this.dir, file), { force: true })));
 		if (orphans.length > 0) emit({ previewCache: { swept: orphans.length } });
 	}
 
@@ -159,7 +168,9 @@ export class PreviewCache {
 			this.#total -= bytes;
 		}
 		for (const key of gone) index.delete(key);
-		await Promise.all(gone.map((key) => rm(join(this.dir, `${key}.jpg`), { force: true })));
+		await Promise.all(
+			gone.map((key) => this.#files.rm(join(this.dir, `${key}.jpg`), { force: true }))
+		);
 	}
 
 	#changed(): void {
@@ -182,8 +193,8 @@ export class PreviewCache {
 		const saved: Saved = { version: 1, keys: [...index.keys()], bytes: [...index.values()] };
 		const temp = join(this.#tmp, indexFile);
 		try {
-			await writeFile(temp, JSON.stringify(saved));
-			await rename(temp, join(this.dir, indexFile));
+			await this.#files.writeFile(temp, JSON.stringify(saved));
+			await this.#files.rename(temp, join(this.dir, indexFile));
 		} catch (error) {
 			emit({ previewCache: { save: 'failed' } }, error);
 		}

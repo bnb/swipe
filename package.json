@@ -54,6 +54,7 @@
     "electron": "45.6.1",
     "fast-check": "^4.11.0",
     "icon-gen": "^6.0.0",
+    "memfs": "^4.80.1",
     "oxfmt": "^0.82.0",
     "oxlint": "^1.97.0",
     "oxlint-tsgolint": "^7.0.2009",
