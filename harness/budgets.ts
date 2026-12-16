@@ -18,7 +18,7 @@ export const budgets = {
 	},
 	firstPaintWarmMs: {
 		limit: 150,
-		enforce: false,
+		enforce: true,
 		what: 'open to first photo painted, preview cache from the cold run'
 	},
 	firstPaintDecidedMs: {
@@ -27,7 +27,7 @@ export const budgets = {
 		what: 'open to first photo painted, 90% decided'
 	},
 	listReadyMs: { limit: 1000, enforce: false, what: 'whole folder listed and in the window' },
-	openMainLagMs: { limit: 16, enforce: false, what: 'main event-loop delay during open, max' },
+	openMainLagMs: { limit: 16, enforce: true, what: 'main event-loop delay during open, max' },
 	burstP95Ms: { limit: 16.7, enforce: true, what: '200 decisions at 10/s, key to paint p95' },
 	burstMaxMs: { limit: 33, enforce: true, what: '200 decisions at 10/s, key to paint max' },
 	burstLongFrames: {
@@ -64,7 +64,7 @@ export const budgets = {
 	},
 	burstMainLagMs: {
 		limit: 16,
-		enforce: false,
+		enforce: true,
 		what: '200 decisions at 10/s, main event-loop delay, max'
 	},
 	decidedBurstMainLagMs: {
@@ -72,7 +72,14 @@ export const budgets = {
 		enforce: true,
 		what: '200 decisions at 10/s with 90% decided, main event-loop delay, max'
 	},
-	mainRssMB: { limit: 300, enforce: false, what: 'main process RSS, peak' },
+	mainRssMB: {
+		// Held back by a decided folder: main holds and parses all 45,000 decisions, and V8 keeps the
+		// young generation that grew doing it, so main sits at 306 to 353 MB before any move, on about
+		// 190 MB of Electron's own. The follow-up moves the decision store into the index process.
+		limit: 300,
+		enforce: false,
+		what: 'main process RSS, peak'
+	},
 	rendererMB: { limit: 400, enforce: false, what: 'renderer working set, peak' },
 	rendererGrowthMB: {
 		limit: 25,

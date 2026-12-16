@@ -156,7 +156,9 @@ export function* applyingChanges(
 	const gone = new Set(changes.removed);
 	const now = new Map(changes.changed.map((item) => [item.id, item]));
 	const kept: Item[] = [];
-	for (const [index, item] of list.entries()) {
+	// An index, not `entries()`, which makes a pair for every item of every rebuild.
+	for (let index = 0; index < list.length; index++) {
+		const item = elementAt(list, index);
 		if (!gone.has(item.id)) kept.push(now.get(item.id) ?? item);
 		if (index % stepItems === stepItems - 1) yield;
 	}
@@ -168,6 +170,31 @@ function finish<T>(steps: Generator<void, T>): T {
 	let step = steps.next();
 	while (!step.done) step = steps.next();
 	return step.value;
+}
+
+/**
+ * Changes made one after another, as one: applying the result gives the list applying each in turn
+ * does, in one pass over the list instead of one per change. `listed` says whether an id is in the
+ * list the first change applies to.
+ */
+export function foldChanges(
+	all: readonly ItemChanges[],
+	listed: (id: string) => boolean
+): ItemChanges {
+	const latest = new Map<string, Item | null>();
+	for (const { added, removed, changed } of all) {
+		for (const id of removed) latest.set(id, null);
+		for (const item of [...changed, ...added]) latest.set(item.id, item);
+	}
+	const folded: ItemChanges = { added: [], removed: [], changed: [] };
+	for (const [id, item] of latest) {
+		if (item === null) {
+			if (listed(id)) folded.removed.push(id);
+		} else if (listed(id)) folded.changed.push(item);
+		else folded.added.push(item);
+	}
+	folded.added.sort(byId);
+	return folded;
 }
 
 /**

@@ -1,7 +1,18 @@
-import { BinaryField, type Tags } from 'exiftool-vendored';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { testExifTool } from '../../test/exiftool.ts';
-import { displaySize, ExifQueue, largestPreviewTag, toMeta, type ExifWork } from './exif.ts';
+import { writeFixture, type FixtureExif } from '../../test/fixtures/generate.ts';
+import {
+	displaySize,
+	ExifQueue,
+	largestPreviewTag,
+	readTags,
+	toMeta,
+	type ExifWork,
+	type ReadTags
+} from './exif.ts';
 
 const exiftool = testExifTool();
 
@@ -12,7 +23,7 @@ afterAll(async () => {
 describe('largestPreviewTag', () => {
 	it('should pick the embedded JPEG with the most bytes', () => {
 		// Arrange
-		const tags: Tags = {
+		const tags: ReadTags = {
 			ThumbnailImage: binary(9_000),
 			PreviewImage: binary(800_000),
 			JpgFromRaw: binary(4_000_000)
@@ -27,7 +38,7 @@ describe('largestPreviewTag', () => {
 
 	it('should pick the bigger preview whatever its tag name', () => {
 		// Arrange: some cameras keep a small JpgFromRaw and a full-size PreviewImage.
-		const tags: Tags = { JpgFromRaw: binary(200_000), PreviewImage: binary(3_000_000) };
+		const tags: ReadTags = { JpgFromRaw: binary(200_000), PreviewImage: binary(3_000_000) };
 
 		// Act
 		const tag = largestPreviewTag(tags);
@@ -106,11 +117,58 @@ describe('toMeta', () => {
 		expect(toMeta({ FocalLength: 'unknown' }).focalLength).toBeUndefined();
 	});
 
-	it('should keep a capture time exiftool could not parse as it was written', () => {
+	it('should give the capture time as ISO 8601, with its offset', () => {
+		// Assert
+		expect(toMeta({ DateTimeOriginal: '2026:12:04 08:50:13-05:00' }).capturedAt).toBe(
+			'2026-12-04T08:50:13-05:00'
+		);
+	});
+
+	it('should place a capture time without an offset in the zone its offset tag gives', () => {
+		// Assert
+		expect(
+			toMeta({ DateTimeOriginal: '2026:12:04 08:50:13', OffsetTimeOriginal: '+09:00' }).capturedAt
+		).toBe('2026-12-04T08:50:13+09:00');
+	});
+
+	it("should take a zone from another capture time, unless it's UTC", () => {
+		// Arrange
+		const at = '2026:12:04 08:50:13';
+
+		// Assert
+		expect(toMeta({ DateTimeOriginal: at, CreateDate: `${at}+09:00` }).capturedAt).toBe(
+			'2026-12-04T08:50:13+09:00'
+		);
+		expect(toMeta({ DateTimeOriginal: at, CreateDate: `${at}+00:00` }).capturedAt).toBe(
+			'2026-12-04T08:50:13'
+		);
+	});
+
+	it('should keep a capture time that is not a date as it was written', () => {
 		// Assert
 		expect(toMeta({ DateTimeOriginal: '0000:00:00 00:00:00' }).capturedAt).toBe(
 			'0000:00:00 00:00:00'
 		);
+	});
+});
+
+describe('readTags', () => {
+	it('should place a capture time with no offset where its GPS position is, as read() does', async () => {
+		// Arrange: taken in Tokyo, with no offset tag.
+		const path = await photo({
+			capturedAt: '2026:12:04 08:50:13',
+			gps: { latitude: 35.68, longitude: 139.69 }
+		});
+
+		try {
+			// Act
+			const meta = toMeta(await readTags(exiftool, path, '-fast2'));
+
+			// Assert
+			expect(meta.capturedAt).toBe('2026-12-04T08:50:13+09:00');
+		} finally {
+			await rm(join(path, '..'), { recursive: true, force: true });
+		}
 	});
 });
 
@@ -191,8 +249,18 @@ describe('ExifQueue', () => {
 
 // Helpers
 
-function binary(bytes: number): BinaryField {
-	return new BinaryField(bytes, `(Binary data ${bytes} bytes, use -b option to extract)`);
+/** A small JPEG with `exif`, in a folder of its own. */
+async function photo(exif: FixtureExif): Promise<string> {
+	const dir = await mkdtemp(join(tmpdir(), 'swipe-exif-'));
+	await writeFixture(dir, {
+		files: [{ name: 'P.JPG', kind: 'jpeg', width: 60, height: 40, exif }]
+	});
+	return join(dir, 'P.JPG');
+}
+
+/** A binary tag as exiftool prints it. */
+function binary(bytes: number): string {
+	return `(Binary data ${bytes} bytes, use -b option to extract)`;
 }
 
 /** A queue with one slot, held by a first call until `release`, recording what runs after. */

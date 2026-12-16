@@ -2,13 +2,19 @@ import { constants, type Stats } from 'node:fs';
 import { access, open, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
-import type { Tags } from 'exiftool-vendored';
 import { imageSize } from 'image-size';
 import { applyingChanges, mergeItems } from '../shared/pairing.ts';
 import type { ImageSource, Item, ItemChanges, ItemMeta, Prepared } from '../shared/types.ts';
 import { PreviewCache } from './cache.ts';
 import { isWithin } from './confine.ts';
-import { displaySize, largestPreviewTag, toMeta, type ExifQueue } from './exif.ts';
+import {
+	displaySize,
+	largestPreviewTag,
+	readTags,
+	toMeta,
+	type ExifQueue,
+	type ReadTags
+} from './exif.ts';
 
 export interface FolderDeps {
 	exif: ExifQueue;
@@ -121,6 +127,11 @@ export class Folder {
 		}
 	}
 
+	/** Whether a photo is in the folder's list. */
+	has(id: string): boolean {
+		return this.#byId.has(id);
+	}
+
 	/** What the window needs to show a photo's JPEG. No exiftool: only its first bytes are read. */
 	prepare(id: string): Promise<Prepared> {
 		return this.#once(id, 'prepare', () => this.#prepare(id));
@@ -185,9 +196,9 @@ export class Folder {
 	}
 
 	/** Everything exiftool says about a RAW, shared by its preview and, without a JPEG, its metadata. */
-	#rawTags(id: string, path: string): Promise<Tags> {
+	#rawTags(id: string, path: string): Promise<ReadTags> {
 		return this.#once(id, 'raw-tags', () =>
-			this.deps.exif.run(id, 'picture', (exiftool) => exiftool.read(path))
+			this.deps.exif.run(id, 'picture', (exiftool) => readTags(exiftool, path, '-fast'))
 		);
 	}
 
@@ -229,13 +240,11 @@ export class Folder {
 		const [fromJpeg, fromRaw] = [readable(jpeg), readable(raw)];
 		const tags = await (
 			fromJpeg
-				? this.deps.exif.run(id, 'meta', (exiftool) =>
-						exiftool.read(fromJpeg.path, { readArgs: ['-fast2'] })
-					)
+				? this.deps.exif.run(id, 'meta', (exiftool) => readTags(exiftool, fromJpeg.path, '-fast2'))
 				: fromRaw
 					? this.#rawTags(id, fromRaw.path)
-					: Promise.resolve<Tags>({})
-		).catch((): Tags => ({}));
+					: Promise.resolve<ReadTags>({})
+		).catch((): ReadTags => ({}));
 		return { ...toMeta(tags), jpegBytes: fromJpeg?.stats.size, rawBytes: fromRaw?.stats.size };
 	}
 }
