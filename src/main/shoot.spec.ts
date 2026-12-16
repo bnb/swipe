@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setImmediate, setTimeout as sleep } from 'node:timers/promises';
 import { afterAll, afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fromColumns } from '../shared/decision-columns.ts';
 import { moveErrors } from '../shared/move-errors.ts';
 import { defaultMoveFolders } from '../shared/move-plan.ts';
 import type { FolderChanges, FolderItems, Item, ItemMeta } from '../shared/types.ts';
@@ -16,7 +17,6 @@ import { Indexer } from './index/indexer.ts';
 import { settleMs } from './index/watch.ts';
 import { Journal } from './move.ts';
 import { Shoot } from './shoot.ts';
-import { Store } from './store.ts';
 
 const exiftool = testExifTool();
 let base: string;
@@ -539,14 +539,15 @@ describe('Shoot.decide', () => {
 
 		// Act
 		await shoot.decide(photos, 'dsc_0001', { decision: 'hot', at: 1, ms: 1 });
-		const saved = (await shoot.deps.store.folder(photos)).decisions.dsc_0001;
+		const saved = fromColumns((await shoot.deps.store.view(photos)).decisions);
 		await shoot.idle();
+		const metas = JSON.parse(await shoot.decisionMeta(photos)) as [string, ItemMeta][];
 
 		// Assert
-		assert(saved);
-		expect(saved.decision).toBe('hot');
-		expect(saved.meta).toMatchObject({ width: 120, height: 80 });
-		expect(saved.meta.jpegBytes).toBeGreaterThan(0);
+		expect(saved).toEqual([['dsc_0001', expect.objectContaining({ decision: 'hot' })]]);
+		const [[, meta] = []] = metas;
+		expect(meta).toMatchObject({ width: 120, height: 80 });
+		expect(meta?.jpegBytes).toBeGreaterThan(0);
 	});
 });
 
@@ -653,10 +654,11 @@ describe('Shoot.exportRatings', () => {
 
 /** A shoot listing and watching in this process; `wrap` stands between it and each listing. */
 function make(wrap: Wrap = (listing) => listing): Shoot {
-	const indexer = new Indexer(() => (local = new LocalIndexProcess({ watch: fsEvents.start })));
-	const store = new Store(join(base, 'data'), () => undefined, 5);
+	const indexer = new Indexer(() => (local = new LocalIndexProcess({ watch: fsEvents.start })), {
+		store: { dir: join(base, 'data'), writeDelayMs: 5 }
+	});
 	return new Shoot({
-		store,
+		store: indexer.store,
 		exiftool,
 		exif: new ExifQueue(exiftool),
 		cache: new PreviewCache(join(base, 'previews'), 10_000_000),

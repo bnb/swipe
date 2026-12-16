@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto';
 import { mkdir, open, readdir, readFile, rename, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import writeFileAtomic from 'write-file-atomic';
+import { toColumns } from '../shared/decision-columns.ts';
+import { elementAt } from '../shared/element-at.ts';
 import { defaultPrefetch } from '../shared/prefetch.ts';
 import { defaultMoveFolders } from '../shared/move-plan.ts';
 import { own, setOwn } from '../shared/own.ts';
@@ -10,6 +13,7 @@ import type {
 	DecisionRecord,
 	Decisions,
 	FolderTotals,
+	FolderView,
 	ItemMeta,
 	Settings
 } from '../shared/types.ts';
@@ -84,6 +88,12 @@ const reported = () => undefined;
 
 /** Moves re-keyed per log line. */
 const rekeySlice = 1000;
+
+/** Decisions whose metadata is turned to JSON between pauses: 2,000 took 17 to 21 ms. */
+const metaSlice = 1000;
+
+/** What the window opens a folder with, short of its photos. */
+export type DecisionsView = Pick<FolderView, 'decisions' | 'exported' | 'setAside'>;
 
 const stamp = () => new Date().toISOString().replace(/[:.]/g, '-');
 
@@ -385,11 +395,58 @@ export class Store {
 	}
 
 	/**
-	 * Re-keys decisions after photos moved, so each keeps its decision under its new id. A big
-	 * move goes a slice at a time, each written at once, so no one line holds main for long. A
-	 * crash between slices is repaired when the folder opens and replays the move's journal.
+	 * The folder's decisions without their metadata, as the window opens them. The columns are
+	 * built a slice at a time, so a folder of 45,000 never holds this process in one go.
 	 */
-	async rekey(path: string, moves: { id: string; newId: string }[]): Promise<void> {
+	async view(path: string): Promise<DecisionsView> {
+		const data = await this.folder(path);
+		return {
+			decisions: await toColumns(data.decisions, setImmediate),
+			exported: Object.keys(data.exported).length,
+			setAside: data.setAside !== undefined
+		};
+	}
+
+	/**
+	 * The folder's decisions' metadata as JSON `[id, meta]` pairs, which the window opened without.
+	 * JSON text crosses to the window as one string, where objects are copied one by one.
+	 */
+	async decisionMeta(path: string): Promise<string> {
+		const { decisions } = await this.folder(path);
+		// Taken at once, then written a slice at a time, so 45,000 never hold the process in one go.
+		const ids = Object.keys(decisions);
+		const records = Object.values(decisions);
+		const slices: string[] = [];
+		for (let from = 0; from < ids.length; from += metaSlice) {
+			if (from > 0) await setImmediate();
+			const slice = ids.slice(from, from + metaSlice);
+			slices.push(
+				slice
+					.map((id, index) => JSON.stringify([id, elementAt(records, from + index).meta]))
+					.join(',')
+			);
+		}
+		return `[${slices.join(',')}]`;
+	}
+
+	/** Which sidecars exports have written in the folder, and with what rating. */
+	async exported(path: string): Promise<Record<string, number>> {
+		return (await this.folder(path)).exported;
+	}
+
+	/**
+	 * Re-keys decisions after photos moved, so each keeps its decision under its new id. A big
+	 * move goes a slice at a time, each written at once, so no one line holds the process for long.
+	 * A crash between slices is repaired when the folder opens and replays the move's journal,
+	 * with `repair`: then only a photo whose decision is still under its old id moves on.
+	 */
+	async rekey(path: string, moves: { id: string; newId: string }[], repair = false): Promise<void> {
+		if (repair) {
+			const { decisions } = await this.folder(path);
+			moves = moves.filter(
+				({ id, newId }) => own(decisions, id) !== undefined && own(decisions, newId) === undefined
+			);
+		}
 		for (let from = 0; from < moves.length; from += rekeySlice) {
 			const saved = this.#change(path, {
 				op: 'rekey',
@@ -429,6 +486,17 @@ export class Store {
 	async allFolders(except?: string): Promise<FolderData[]> {
 		await this.flush();
 		return (await this.#allFolders()).filter((data) => data.path !== except);
+	}
+
+	/**
+	 * `allFolders` as the stats screen reads it, as JSON: one string crosses to the window, where
+	 * every record as an object would be copied one by one.
+	 */
+	async allRecords(except?: string): Promise<string> {
+		const folders = await this.allFolders(except);
+		return JSON.stringify(
+			folders.map(({ path, itemCount, decisions }) => ({ path, itemCount, decisions }))
+		);
 	}
 
 	async #allFolders(): Promise<FolderData[]> {

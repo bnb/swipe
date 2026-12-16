@@ -1,7 +1,7 @@
 import { fc, it } from '@fast-check/vitest';
 import { setImmediate } from 'node:timers/promises';
 import { describe, expect } from 'vitest';
-import { decisionKinds, fromColumns, toColumns } from './decision-columns.ts';
+import { decisionKinds, decisionsById, fromColumns, toColumns } from './decision-columns.ts';
 import type { DecisionRecord, Decisions } from './types.ts';
 
 describe('toColumns', () => {
@@ -72,6 +72,27 @@ describe('fromColumns', () => {
 
 		// Assert
 		expect(entries).toEqual([['dsc_1', { decision: 'super', at: 10, ms: 300, meta: {} }]]);
+	});
+});
+
+describe('decisionsById', () => {
+	it('should look each decision up by its photo, leaving out one it does not know', () => {
+		// Arrange: 255 is what toColumns stores for a decision outside decisionKinds.
+		const columns = {
+			ids: ['dsc_1', 'dsc_2', '__proto__'],
+			decisions: new Uint8Array([2, 255, 0]),
+			at: new Float64Array([10, 20, 30]),
+			ms: new Float64Array([300, 400, 500])
+		};
+
+		// Act
+		const byId = decisionsById(columns);
+
+		// Assert
+		expect([...byId]).toEqual([
+			['dsc_1', 'super'],
+			['__proto__', 'hot']
+		]);
 	});
 });
 
