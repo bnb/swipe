@@ -4,6 +4,7 @@ export default defineConfig({
 	test: {
 		include: ['src/**/*.spec.ts', 'test/**/*.spec.ts'],
 		environment: 'node',
+		globalSetup: ['test/temp-root.ts'],
 		coverage: {
 			provider: 'v8',
 			// UI and Electron wiring are exercised by the Playwright harness, not unit tests.

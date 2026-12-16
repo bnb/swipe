@@ -14,3 +14,6 @@ harness/reports/
 
 # Generated from build/icon.svg when the app is packaged.
 /build/icons/
+
+# icon-gen makes its work folder in the current directory, and a build killed mid-icon leaves it.
+/icon-gen-*/
