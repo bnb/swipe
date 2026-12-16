@@ -62,8 +62,11 @@ interface Asked {
 	prepared?: Promise<Prepared>;
 	preview?: Promise<ImageSource | null>;
 	meta?: ItemMeta;
-	/** Each picture's source once known, for the byte budget. */
-	sources: Partial<Record<Variant, ImageSource | null>>;
+	/**
+	 * Each picture's source once known, for the byte budget. A map, since `sources[variant]`, a
+	 * computed key, makes V8's access generic (megamorphic) on the path every key press takes.
+	 */
+	sources: Map<Variant, ImageSource | null>;
 }
 
 /**
@@ -78,7 +81,7 @@ export class ImageCache {
 	 * The last size seen of each variant. A card's photos are mostly one size, so it stands in
 	 * for pictures not asked for yet when the window's bytes are counted.
 	 */
-	#typical: Partial<Record<Variant, ImageSource | null>> = {};
+	#typical = new Map<Variant, ImageSource | null>();
 	#wanted: { item: Item; variant: Variant }[] = [];
 	#inflight = 0;
 	#disposed = false;
@@ -121,7 +124,7 @@ export class ImageCache {
 		const box = this.options.box();
 		let bytes = 0;
 		this.#wanted = [...wanted.values()].filter(({ item, variant }, index) => {
-			const source = this.#asked.get(item.id)?.sources[variant] ?? this.#typical[variant];
+			const source = this.#asked.get(item.id)?.sources.get(variant) ?? this.#typical.get(variant);
 			bytes += decodedBytes(source, box);
 			return index === 0 || bytes <= this.options.maxBytes;
 		});
@@ -173,7 +176,14 @@ export class ImageCache {
 	#ask(item: Item): Asked {
 		let asked = this.#asked.get(item.id);
 		if (asked) return asked;
-		asked = { item, sources: {} };
+		// Every field from the start, so each photo's record keeps one shape as its answers arrive.
+		asked = {
+			item,
+			prepared: undefined,
+			preview: undefined,
+			meta: undefined,
+			sources: new Map()
+		};
 		this.#asked.set(item.id, asked);
 		void this.#readMeta(asked);
 		return asked;
@@ -199,8 +209,8 @@ export class ImageCache {
 			if (!prepared.jpeg) throw new Error(prepared.error ?? 'Unreadable');
 			source = prepared.jpeg;
 		}
-		asked.sources[variant] = source;
-		if (source) this.#typical[variant] = source;
+		asked.sources.set(variant, source);
+		if (source) this.#typical.set(variant, source);
 		return source;
 	}
 
@@ -247,7 +257,8 @@ export class ImageCache {
 			// extracts it again.
 			const asked = this.#asked.get(item.id);
 			if (variant === 'raw' && !again && asked) {
-				delete asked.preview;
+				// Cleared, not deleted: a deleted field would give the record a new, slower shape.
+				asked.preview = undefined;
 				return this.#load(item, variant, true);
 			}
 			return { state: 'error', reason: reasonOf(error) };
