@@ -54,9 +54,11 @@ describe('Indexer.list', () => {
 		indexer.resume();
 
 		// Assert
-		expect(first.value?.map((item) => item.id)).toEqual(['dcim/100msdcf/dsc00001']);
+		const next = await second;
+		assert(!first.done && !next.done);
+		expect(first.value.map((item) => item.id)).toEqual(['dcim/100msdcf/dsc00001']);
 		expect(before).toBe('held');
-		expect((await second).value?.map((item) => item.id)).toEqual(['dcim/101msdcf/dsc00002']);
+		expect(next.value.map((item) => item.id)).toEqual(['dcim/101msdcf/dsc00002']);
 	});
 
 	it('should fail with the code the process gave', async () => {
