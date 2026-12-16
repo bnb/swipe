@@ -1,15 +1,15 @@
-import { cp, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { MessagePortMain } from 'electron';
 import { afterAll, afterEach, assert, beforeAll, describe, expect, it, vi } from 'vitest';
-import type { ItemChanges } from '../../shared/types.ts';
+import type { DecisionRecord, ItemChanges } from '../../shared/types.ts';
 import { FakeFilesPort } from '../../../test/files-port.ts';
 import { writeFixture } from '../../../test/fixtures/generate.ts';
 import { LocalIndexProcess } from '../../../test/index-process.ts';
 import { ManualWatch } from '../../../test/manual-watch.ts';
-import { answerer, Indexer, type IndexReply, type IndexWatch } from './indexer.ts';
+import { answerer, Indexer, type IndexReply, type IndexWatch, type StoreCall } from './indexer.ts';
 
 let dir: string;
 let card: string;
@@ -337,7 +337,105 @@ describe('Indexer serving files', () => {
 	});
 });
 
+describe('Indexer.store', () => {
+	const hot: DecisionRecord = { decision: 'hot', at: 1, ms: 1, meta: {} };
+
+	it('should keep decisions in the index process and answer what main asks of them', async () => {
+		// Arrange
+		const { spawn, spawned } = spawner();
+		const indexer = track(new Indexer(spawn, { store: { dir: await dataDir(), writeDelayMs: 5 } }));
+
+		// Act
+		await indexer.store.setDecision('/p', 'dsc_1', hot);
+		const view = await indexer.store.view('/p');
+
+		// Assert
+		expect(view.decisions.ids).toEqual(['dsc_1']);
+		expect(spawned[0]?.requests.map((request) => Object.keys(request)[1])).toEqual([
+			'serve',
+			'store',
+			'call',
+			'call'
+		]);
+	});
+
+	it('should ask the process that replaces a dead one whatever the dead one never answered', async () => {
+		// Arrange
+		vi.useFakeTimers({ toFake: ['performance'] });
+		const silent = new LocalIndexProcess({ answers: false });
+		const processes = [silent];
+		const indexer = track(
+			new Indexer(() => processes.shift() ?? new LocalIndexProcess(), {
+				store: { dir: await dataDir(), writeDelayMs: 5 }
+			})
+		);
+		const saved = indexer.store.setDecision('/p', 'dsc_1', hot);
+		vi.advanceTimersByTime(1000);
+
+		// Act
+		silent.die();
+		await saved;
+
+		// Assert
+		expect((await indexer.store.view('/p')).decisions.ids).toEqual(['dsc_1']);
+	});
+
+	it('should fail what a process that died starting up never answered', async () => {
+		// Arrange
+		const silent = new LocalIndexProcess({ answers: false });
+		const indexer = track(new Indexer(() => silent, { store: { dir: await dataDir() } }));
+		const saved = indexer.store.setDecision('/p', 'dsc_1', hot);
+
+		// Act
+		silent.die();
+
+		// Assert
+		await expect(saved).rejects.toThrow('The folder index stopped');
+	});
+
+	it("should fail a change the store couldn't write, with its code, and report the file", async () => {
+		// Arrange: the store's folder is a file, so nothing under it can be written.
+		const file = join(await dataDir(), 'file');
+		await writeFile(file, '');
+		const reported: string[] = [];
+		const indexer = track(
+			new Indexer(() => new LocalIndexProcess(), {
+				store: { dir: file, writeDelayMs: 5 },
+				storeError: (_error, at) => reported.push(at)
+			})
+		);
+
+		// Act
+		const saved = indexer.store.setDecision('/p', 'dsc_1', hot);
+
+		// Assert
+		await expect(saved).rejects.toMatchObject({ code: 'ENOTDIR' });
+		expect(reported.length).toBeGreaterThan(0);
+		expect(reported.every((at) => at.startsWith(file))).toBe(true);
+	});
+
+	it('should refuse calls with no store, and anything that is not a store call', async () => {
+		// Arrange
+		const replies: IndexReply[] = [];
+		const answer = answerer((reply) => replies.push(reply));
+
+		// Act
+		await answer({ id: 1, call: 'settings', args: [] });
+		await answer({ id: 2, store: { dir: await dataDir() } });
+		await answer({ id: 3, call: 'folder' as StoreCall, args: ['/p'] });
+
+		// Assert
+		expect(replies).toEqual([
+			{ id: 1, error: { message: 'No store to call' } },
+			{ id: 3, error: { message: 'No store to call' } }
+		]);
+	});
+});
+
 // Helpers
+
+/** A folder for a store of its own, removed with the rest. */
+const dataDir = () => mkdtemp(join(dir, 'data-'));
 
 /** Spawns index processes run in this one, keeping each, in order. */
 function spawner() {

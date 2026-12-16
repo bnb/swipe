@@ -308,6 +308,52 @@ describe('Store.rekey', () => {
 		expect(Object.keys(data.decisions).toSorted()).toEqual(ids.map((id) => `hot/${id}`).toSorted());
 		expect(lines.filter((line) => line.includes('"op":"rekey"'))).toHaveLength(3);
 	});
+
+	it('should repair only photos whose decision is still under the old id and not yet the new', async () => {
+		// Arrange: one photo a crash left behind, one already re-keyed, one decided again since.
+		const store = open();
+		await store.setDecision('/p', 'left', record('hot'));
+		await store.setDecision('/p', 'hot/done', record('hot'));
+		await store.setDecision('/p', 'again', record('not'));
+		await store.setDecision('/p', 'hot/again', record('super'));
+
+		// Act
+		await store.rekey(
+			'/p',
+			['left', 'done', 'again'].map((id) => ({ id, newId: `hot/${id}` })),
+			true
+		);
+
+		// Assert
+		expect(decisionsOf(await store.folder('/p'))).toEqual({
+			'hot/left': 'hot',
+			'hot/done': 'hot',
+			again: 'not',
+			'hot/again': 'super'
+		});
+	});
+});
+
+describe('Store.allRecords', () => {
+	it("should give every other folder's decisions as JSON, metadata and all", async () => {
+		// Arrange
+		const store = open();
+		await store.setDecision('/photos/a', 'x', { ...record('hot'), meta: { iso: 100 } });
+		await store.setDecision('/photos/b', 'y', record('not'));
+		await store.setItemCount('/photos/a', 3);
+
+		// Act
+		const records = JSON.parse(await store.allRecords('/photos/b')) as unknown;
+
+		// Assert
+		expect(records).toEqual([
+			{
+				path: '/photos/a',
+				itemCount: 3,
+				decisions: { x: { ...record('hot'), meta: { iso: 100 } } }
+			}
+		]);
+	});
 });
 
 describe('Store.allFolders', () => {

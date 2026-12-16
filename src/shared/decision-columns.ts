@@ -54,3 +54,13 @@ export function fromColumns({
 		return [[id, { decision, at: elementAt(at, index), ms: elementAt(ms, index), meta: {} }]];
 	});
 }
+
+/** Each decision by its photo's id, to look photos up in. */
+export function decisionsById({ ids, decisions }: DecisionColumns): Map<string, Decision> {
+	const byId = new Map<string, Decision>();
+	for (const [index, id] of ids.entries()) {
+		const decision = decisionKinds[elementAt(decisions, index)];
+		if (decision) byId.set(id, decision);
+	}
+	return byId;
+}

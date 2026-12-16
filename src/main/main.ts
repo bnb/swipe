@@ -17,7 +17,6 @@ import { Indexer } from './index/indexer.ts';
 import { emit, initLog } from './log.ts';
 import { Shoot } from './shoot.ts';
 import { startup } from './startup.ts';
-import { Store } from './store.ts';
 
 // Set by every harness, e2e and perf launch (harness/session.ts).
 const harness = Boolean(process.env.SWIPE_HARNESS);
@@ -50,8 +49,6 @@ const exif = new ExifQueue(exiftool);
 void exif.warm();
 const cache = new PreviewCache(join(userData, 'previews'), 2 * 1024 ** 3);
 void cache.load();
-const store = new Store(userData, (error, file) => emit({ store: { file } }, error));
-
 let window: BrowserWindow | undefined;
 
 const indexer = new Indexer(
@@ -63,9 +60,13 @@ const indexer = new Indexer(
 		restarted: () => {
 			emit({ index: { action: 'restart' } });
 			window?.webContents.send('files-reset');
-		}
+		},
+		// Decisions live there too, so main never holds or parses them.
+		store: { dir: userData },
+		storeError: (error, file) => emit({ store: { file } }, error)
 	}
 );
+const { store } = indexer;
 
 const shoot = new Shoot({
 	store,
@@ -122,13 +123,7 @@ ipcMain.handle('preview-move', (_event, path: string, folders: MoveFolders) =>
 ipcMain.handle('move', (_event, path: string) => shoot.move(path));
 ipcMain.handle('undo-move', (_event, path: string) => shoot.undoMove(path));
 ipcMain.handle('notices', () => shoot.notices());
-ipcMain.handle('all-records', async (_event, except?: string) =>
-	(await store.allFolders(except)).map(({ path, itemCount, decisions }) => ({
-		path,
-		itemCount,
-		decisions
-	}))
-);
+ipcMain.handle('all-records', (_event, except?: string) => store.allRecords(except));
 ipcMain.handle('folder-totals', () => store.totals());
 ipcMain.handle('settings', () => store.settings());
 ipcMain.handle('save-settings', (_event, patch: Partial<Settings>) => store.saveSettings(patch));
@@ -293,7 +288,7 @@ app.on('before-quit', (event) => {
 	// ends last.
 	void shoot
 		.close()
-		.then(() => Promise.all([store.close(), cache.flush()]))
+		.then(() => cache.flush())
 		.then(() => exiftool.end())
 		.catch(() => undefined)
 		.then(() => app.quit());

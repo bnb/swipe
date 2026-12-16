@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterEach, assert, beforeEach, describe, expect, it } from 'vitest';
 import { planMoves } from '../shared/move-plan.ts';
-import type { Decision, DecisionRecord, MoveFolders } from '../shared/types.ts';
+import type { Decision, MoveFolders } from '../shared/types.ts';
 import { listFiles, listItems } from './index/list.ts';
 import { Journal, lastMove, recover, runBatch, sameFile, undoBatch, type MoveFs } from './move.ts';
 
@@ -1119,9 +1119,7 @@ const folders: MoveFolders = { super: 'super', hot: 'hot', not: 'not' };
 
 async function planFor(choices: Record<string, Decision>) {
 	const items = await listItems(root);
-	const decided: Record<string, DecisionRecord> = Object.fromEntries(
-		Object.entries(choices).map(([id, decision]) => [id, { decision, at: 1, ms: 1, meta: {} }])
-	);
+	const decided = new Map(Object.entries(choices));
 	const info = new Map<string, { bytes: number; mtimeMs: number }>();
 	for (const path of await listFiles(root)) {
 		const { size, mtimeMs } = await stat(join(root, path));

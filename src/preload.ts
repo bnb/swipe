@@ -3,6 +3,7 @@ import {
 	filesPortMessage,
 	type FolderChanges,
 	type FolderItems,
+	type FolderRecords,
 	type MenuAction,
 	type SwipeApi
 } from './shared/types.ts';
@@ -61,7 +62,9 @@ const api: SwipeApi = {
 	move: (folder) => ipcRenderer.invoke('move', folder),
 	undoMove: (folder) => ipcRenderer.invoke('undo-move', folder),
 	notices: () => ipcRenderer.invoke('notices'),
-	allRecords: (except) => ipcRenderer.invoke('all-records', except),
+	// JSON from main, which never parses it.
+	allRecords: async (except) =>
+		JSON.parse(await ipcRenderer.invoke('all-records', except)) as FolderRecords[],
 	folderTotals: () => ipcRenderer.invoke('folder-totals'),
 	settings: () => ipcRenderer.invoke('settings'),
 	saveSettings: (patch) => ipcRenderer.invoke('save-settings', patch),

@@ -1,10 +1,12 @@
 // Lists and watches folders in a utility process, so a card's files never hold up the main event
-// loop that answers the window. Both ends of the conversation live here: `answerer` in the
-// process, `Indexer` in main.
+// loop that answers the window. It also keeps the decision store, so main never holds or parses a
+// folder's decisions. Both ends of the conversation live here: `answerer` in the process,
+// `Indexer` in main.
 import { on, type EventEmitter } from 'node:events';
 import type { MessagePortMain } from 'electron';
 import { inParts, Pairer } from '../../shared/pairing.ts';
 import type { Item, ItemChanges } from '../../shared/types.ts';
+import { Store } from '../store.ts';
 import { serveFiles, type FilesPort, type Served } from './files.ts';
 import { walk } from './list.ts';
 import { FolderWatch, type WatchSeams } from './watch.ts';
@@ -23,7 +25,11 @@ export type IndexRequest =
 	/** What file requests may read from now on; see `serveFiles`. */
 	| { id: number; serve: Served }
 	/** Serve file requests on the port sent with this. */
-	| { id: number; port: true };
+	| { id: number; port: true }
+	/** Keep the decision store in `dir`; see `Store`. */
+	| { id: number; store: StoreOptions }
+	/** Call the decision store; see `StoreApi`. */
+	| { id: number; call: StoreCall; args: unknown[] };
 
 export type IndexReply =
 	| { id: number; items: Item[] }
@@ -33,7 +39,38 @@ export type IndexReply =
 	| { id: number; watching: true }
 	/** The watched folder changed; `heardAt` is when the watcher first heard of it, if it did. */
 	| { id: number; changes: ItemChanges; heardAt?: number }
-	| { id: number; failed: string };
+	| { id: number; failed: string }
+	/** What a store call came to. A call that failed gets an `error` under its id instead. */
+	| { id: number; result: unknown }
+	/** The store couldn't read or write `file`; it carries on, see `Store.onError`. */
+	| { id: number; storeError: { message: string; file: string } };
+
+export interface StoreOptions {
+	dir: string;
+	writeDelayMs?: number;
+}
+
+/** What main may ask of the decision store. */
+export const storeCalls = [
+	'settings',
+	'saveSettings',
+	'setDecision',
+	'addMeta',
+	'setItemCount',
+	'setExported',
+	'rekey',
+	'view',
+	'decisionMeta',
+	'exported',
+	'allRecords',
+	'totals',
+	'flush',
+	'close'
+] as const;
+
+export type StoreCall = (typeof storeCalls)[number];
+
+export type StoreApi = Pick<Store, StoreCall>;
 
 /**
  * Photos per list in one message of changes: main takes each message in at once, and a move of
@@ -53,6 +90,7 @@ export function answerer(
 	let latest = 0;
 	let watching: FolderWatch | undefined;
 	let served: Served = {};
+	let store: Store | undefined;
 	/**
 	 * Lets the listing under way go on past its first part. Until then it waits, so this process,
 	 * which also serves the first photo's bytes, isn't busy pairing the rest of a big card.
@@ -70,6 +108,26 @@ export function answerer(
 		}
 		if ('port' in request) {
 			for (const port of ports) serveFiles(port, () => served);
+			return;
+		}
+		if ('store' in request) {
+			const { dir, writeDelayMs } = request.store;
+			store = new Store(
+				dir,
+				(error, file) => post({ id, storeError: { message: (error as Error).message, file } }),
+				writeDelayMs
+			);
+			return;
+		}
+		if ('call' in request) {
+			try {
+				if (!store || !storeCalls.includes(request.call)) throw new Error('No store to call');
+				const method = store[request.call] as (...args: unknown[]) => Promise<unknown>;
+				post({ id, result: await method.apply(store, request.args) });
+			} catch (error) {
+				const { message, code } = error as NodeJS.ErrnoException;
+				post({ id, error: { message, code } });
+			}
 			return;
 		}
 		if ('check' in request) {
@@ -128,6 +186,10 @@ export interface IndexerOptions {
 	cacheDir?: string;
 	/** Called when a new process replaces one that died, so the ports to the old one are asked again. */
 	restarted?: () => void;
+	/** Where the decision store keeps its files. Without it, store calls fail. */
+	store?: StoreOptions;
+	/** Gets the files the store couldn't read or write. */
+	storeError?: (error: Error, file: string) => void;
 }
 
 /**
@@ -146,11 +208,17 @@ export interface IndexWatch {
 
 /**
  * The main side. A process that dies is replaced at once, since the window's decode workers read
- * photos through it; its watch is lost until the next folder.
+ * photos through it; its watch is lost until the next folder. Store calls it hadn't answered go to
+ * the new one: each is safe to run twice, and the new store starts from what reached the disk.
  */
 export class Indexer {
 	readonly #spawn: () => IndexProcess;
-	readonly #restarted: (() => void) | undefined;
+	readonly #options: IndexerOptions;
+	/** Store calls not yet answered, by request id, in the order they were made. */
+	readonly #calls = new Map<
+		number,
+		{ request: IndexRequest; answered: PromiseWithResolvers<unknown> }
+	>();
 	#process: IndexProcess | undefined;
 	#forks = 0;
 	#id = 0;
@@ -158,10 +226,15 @@ export class Indexer {
 	#served: Served;
 	#stopped = false;
 
-	constructor(spawn: () => IndexProcess, { cacheDir, restarted }: IndexerOptions = {}) {
+	/** The decision store in the process; see `Store`. */
+	readonly store = Object.fromEntries(
+		storeCalls.map((call) => [call, (...args: unknown[]) => this.#call(call, args)])
+	) as unknown as StoreApi;
+
+	constructor(spawn: () => IndexProcess, options: IndexerOptions = {}) {
 		this.#spawn = spawn;
-		this.#restarted = restarted;
-		this.#served = { cacheDir };
+		this.#options = options;
+		this.#served = { cacheDir: options.cacheDir };
 	}
 
 	/** Starts the process ahead of the first folder, so opening one doesn't wait for it. */
@@ -173,6 +246,20 @@ export class Indexer {
 		const child = this.#spawn();
 		const startedAt = performance.now();
 		child.on('message', (reply: IndexReply) => {
+			if ('storeError' in reply) {
+				const { message, file } = reply.storeError;
+				return this.#options.storeError?.(new Error(message), file);
+			}
+			const call = this.#calls.get(reply.id);
+			if (call && ('result' in reply || 'error' in reply)) {
+				this.#calls.delete(reply.id);
+				if ('result' in reply) call.answered.resolve(reply.result);
+				else
+					call.answered.reject(
+						Object.assign(new Error(reply.error.message), { code: reply.error.code })
+					);
+				return;
+			}
 			const watch = this.#watch;
 			if (reply.id !== watch?.id) return;
 			if ('watching' in reply) watch.to.started();
@@ -185,10 +272,31 @@ export class Indexer {
 			this.#watch = undefined;
 			const lasted = performance.now() - startedAt >= restartAfterMs;
 			if (lasted && !this.#stopped) this.#process = this.#fork();
+			else this.#dropCalls();
 		});
 		child.postMessage({ id: ++this.#id, serve: this.#served });
-		if (this.#forks++ > 0) this.#restarted?.();
+		const { store, restarted } = this.#options;
+		if (store) child.postMessage({ id: ++this.#id, store });
+		for (const { request } of this.#calls.values()) child.postMessage(request);
+		if (this.#forks++ > 0) restarted?.();
 		return child;
+	}
+
+	/** Fails every unanswered store call: no process is left to answer it. */
+	#dropCalls(): void {
+		for (const { answered } of this.#calls.values())
+			answered.reject(new Error('The folder index stopped'));
+		this.#calls.clear();
+	}
+
+	#call(call: StoreCall, args: unknown[]): Promise<unknown> {
+		const request: IndexRequest = { id: ++this.#id, call, args };
+		const answered = Promise.withResolvers<unknown>();
+		// A process forked for this call would already have been sent every call waiting.
+		const child = (this.#process ??= this.#fork());
+		this.#calls.set(request.id, { request, answered });
+		child.postMessage(request);
+		return answered.promise;
 	}
 
 	/** Has the process serve photo bytes on `port`; see `serveFiles`. */

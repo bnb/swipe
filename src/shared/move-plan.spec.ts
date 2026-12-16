@@ -7,7 +7,7 @@ import {
 	validFolderName,
 	type FileInfo
 } from './move-plan.ts';
-import type { Decision, DecisionRecord, Item, MoveFolders } from './types.ts';
+import type { Decision, Item, MoveFolders } from './types.ts';
 
 // These tests are about how photos move, so they name the folders themselves; the defaults have
 // their own tests below.
@@ -268,10 +268,8 @@ function pair(path: string, sidecars?: string[]): Item {
 	return { id: path.toLowerCase(), name, jpeg: `${path}.JPG`, raw: `${path}.NEF`, sidecars };
 }
 
-function decisions(choices: Record<string, Decision>): Record<string, DecisionRecord> {
-	return Object.fromEntries(
-		Object.entries(choices).map(([id, decision]) => [id, { decision, at: 1, ms: 1, meta: {} }])
-	);
+function decisions(choices: Record<string, Decision>): Map<string, Decision> {
+	return new Map(Object.entries(choices));
 }
 
 function sizes(path: string): FileInfo | undefined {

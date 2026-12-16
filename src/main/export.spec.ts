@@ -3,12 +3,11 @@ import { chmod, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { Decision, DecisionRecord } from '../shared/types.ts';
+import type { Decision } from '../shared/types.ts';
 import { writeFixture } from '../../test/fixtures/generate.ts';
 import { testExifTool } from '../../test/exiftool.ts';
 import { exportRatings } from './export.ts';
 import { listItems } from './index/list.ts';
-import type { FolderData } from './store.ts';
 
 const exiftool = testExifTool();
 let root: string;
@@ -42,7 +41,13 @@ describe('exportRatings', () => {
 		const data = folderData({ dsc_0001: 'super', dsc_0002: 'hot', dsc_0003: 'not' });
 
 		// Act
-		const result = await exportRatings(exiftool, photos, await listItems(photos), data);
+		const result = await exportRatings(
+			exiftool,
+			photos,
+			await listItems(photos),
+			data.decisions,
+			data.exported
+		);
 
 		// Assert
 		expect(result).toEqual({ written: 3, cleared: 0, failed: [] });
@@ -60,7 +65,7 @@ describe('exportRatings', () => {
 		});
 
 		// Act
-		await exportRatings(exiftool, photos, await listItems(photos), data);
+		await exportRatings(exiftool, photos, await listItems(photos), data.decisions, data.exported);
 
 		// Assert
 		expect(await hashes()).toEqual(before);
@@ -70,11 +75,11 @@ describe('exportRatings', () => {
 		// Arrange
 		const items = await listItems(photos);
 		const data = folderData({ dsc_0001: 'super', dsc_0002: 'hot' });
-		await exportRatings(exiftool, photos, items, data);
-		delete data.decisions.dsc_0002;
+		await exportRatings(exiftool, photos, items, data.decisions, data.exported);
+		data.decisions.delete('dsc_0002');
 
 		// Act
-		const result = await exportRatings(exiftool, photos, items, data);
+		const result = await exportRatings(exiftool, photos, items, data.decisions, data.exported);
 
 		// Assert
 		expect(result).toEqual({ written: 1, cleared: 1, failed: [] });
@@ -92,7 +97,13 @@ describe('exportRatings', () => {
 		const data = folderData({ dsc_0001: 'super' });
 
 		// Act
-		const result = await exportRatings(exiftool, photos, await listItems(photos), data);
+		const result = await exportRatings(
+			exiftool,
+			photos,
+			await listItems(photos),
+			data.decisions,
+			data.exported
+		);
 
 		// Assert
 		expect(result).toEqual({ written: 1, cleared: 0, failed: [] });
@@ -107,7 +118,7 @@ describe('exportRatings', () => {
 		const data = folderData(JSON.parse('{"__proto__": "hot"}') as Record<string, Decision>);
 
 		// Act
-		await exportRatings(exiftool, photos, await listItems(photos), data);
+		await exportRatings(exiftool, photos, await listItems(photos), data.decisions, data.exported);
 
 		// Assert
 		expect(JSON.parse(JSON.stringify(data.exported))).toEqual(JSON.parse('{"__proto__": 4}'));
@@ -119,7 +130,13 @@ describe('exportRatings', () => {
 		const data = folderData({ dsc_0001: 'super', dsc_0002: 'hot' });
 
 		// Act
-		const result = await exportRatings(exiftool, photos, await listItems(photos), data);
+		const result = await exportRatings(
+			exiftool,
+			photos,
+			await listItems(photos),
+			data.decisions,
+			data.exported
+		);
 
 		// Assert
 		expect(result).toEqual({ written: 2, cleared: 0, failed: [] });
@@ -133,8 +150,13 @@ describe('exportRatings', () => {
 		const reports: [number, number][] = [];
 
 		// Act
-		await exportRatings(exiftool, photos, await listItems(photos), data, (done, total) =>
-			reports.push([done, total])
+		await exportRatings(
+			exiftool,
+			photos,
+			await listItems(photos),
+			data.decisions,
+			data.exported,
+			(done, total) => reports.push([done, total])
 		);
 
 		// Assert
@@ -148,7 +170,13 @@ describe('exportRatings', () => {
 		await chmod(photos, 0o555);
 
 		// Act
-		const result = await exportRatings(exiftool, photos, await listItems(photos), data);
+		const result = await exportRatings(
+			exiftool,
+			photos,
+			await listItems(photos),
+			data.decisions,
+			data.exported
+		);
 		await chmod(photos, 0o755);
 
 		// Assert
@@ -159,12 +187,11 @@ describe('exportRatings', () => {
 
 // Helpers
 
-function folderData(choices: Record<string, Decision>): FolderData {
-	// fromEntries makes own properties, even for an id like __proto__.
-	const decisions: Record<string, DecisionRecord> = Object.fromEntries(
-		Object.entries(choices).map(([id, decision]) => [id, { decision, at: 1, ms: 1, meta: {} }])
-	);
-	return { path: photos, itemCount: 4, decisions, exported: {} };
+function folderData(choices: Record<string, Decision>): {
+	decisions: Map<string, Decision>;
+	exported: Record<string, number>;
+} {
+	return { decisions: new Map(Object.entries(choices)), exported: {} };
 }
 
 async function ratings(): Promise<Record<string, number | undefined>> {

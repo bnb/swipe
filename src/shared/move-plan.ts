@@ -1,5 +1,4 @@
-import { own } from './own.ts';
-import type { Decision, Decisions, Item, MoveFolders } from './types.ts';
+import type { Decision, Item, MoveFolders } from './types.ts';
 import { sidecarName } from './xmp.ts';
 
 export const defaultMoveFolders: MoveFolders = { super: 'super', hot: 'keep', not: 'reject' };
@@ -123,7 +122,7 @@ export function resolveMoveFolders(items: Item[], saved: MoveFolders): MoveFolde
  */
 export function planMoves(
 	items: Item[],
-	decisions: Decisions,
+	decisions: ReadonlyMap<string, Decision>,
 	folders: MoveFolders,
 	info: (path: string) => FileInfo | undefined
 ): MovePlan {
@@ -141,7 +140,7 @@ export function planMoves(
 	const taken = new Set<string>();
 	const decisionFolders = new Set(Object.values(folders));
 	for (const item of items) {
-		const decision = own(decisions, item.id)?.decision;
+		const decision = decisions.get(item.id);
 		if (!decision) {
 			plan.undecided++;
 			continue;

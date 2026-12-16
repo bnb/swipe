@@ -3,10 +3,9 @@ import { join } from 'node:path';
 import type { ExifTool } from 'exiftool-vendored';
 import pMap from 'p-map';
 import writeFileAtomic from 'write-file-atomic';
-import type { ExportResult, Item } from '../shared/types.ts';
+import type { Decision, ExportResult, Item } from '../shared/types.ts';
 import { own, setOwn } from '../shared/own.ts';
 import { clearedRating, ratingFor, ratingPacket, sidecarName } from '../shared/xmp.ts';
-import type { FolderData } from './store.ts';
 
 /** New sidecars written at once. Each is one small file, so the disk sets the pace. */
 const newAtOnce = 32;
@@ -19,21 +18,23 @@ const progressEveryMs = 100;
  * earlier export whose photo has no decision any more. Only .xmp files are written; the
  * photos themselves are never opened for writing. A sidecar that isn't there yet is written
  * whole; one that is, which may hold another app's edits, gets only its rating changed, by
- * exiftool, one call per exiftool process at a time.
+ * exiftool, one call per exiftool process at a time. `exported` is kept current as sidecars are
+ * written and reset.
  */
 export async function exportRatings(
 	exiftool: ExifTool,
 	folder: string,
 	items: Item[],
-	data: FolderData,
+	decisions: ReadonlyMap<string, Decision>,
+	exported: Record<string, number>,
 	onProgress?: (done: number, total: number) => void
 ): Promise<ExportResult> {
 	const result: ExportResult = { written: 0, cleared: 0, failed: [] };
 	const jobs = items.flatMap((item) => {
-		const record = own(data.decisions, item.id);
-		const rating = record
-			? ratingFor[record.decision]
-			: own(data.exported, item.id) !== undefined
+		const decision = decisions.get(item.id);
+		const rating = decision
+			? ratingFor[decision]
+			: own(exported, item.id) !== undefined
 				? clearedRating
 				: undefined;
 		return rating === undefined ? [] : [{ item, rating }];
@@ -48,10 +49,10 @@ export async function exportRatings(
 		try {
 			await how(join(folder, sidecarName(item)), rating);
 			if (rating === clearedRating) {
-				delete data.exported[item.id];
+				delete exported[item.id];
 				result.cleared++;
 			} else {
-				setOwn(data.exported, item.id, rating);
+				setOwn(exported, item.id, rating);
 				result.written++;
 			}
 		} catch (error) {

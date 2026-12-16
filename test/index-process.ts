@@ -5,8 +5,9 @@ import type { StartWatch } from '../src/main/index/watch.ts';
 import { ManualWatch } from './manual-watch.ts';
 
 /**
- * The index process's side, run in this one. One that doesn't answer hangs until it dies. Dying
- * stops its watcher, as the real process ending would. Its watcher hears only what `watch`
+ * The index process's side, run in this one. Messages are copied each way, as between processes,
+ * so neither side can change what the other holds. One that doesn't answer hangs until it dies.
+ * Dying stops its watcher, as the real process ending would. Its watcher hears only what `watch`
  * reports, never FSEvents, which can take seconds on a busy Mac.
  */
 export class LocalIndexProcess extends EventEmitter implements IndexProcess {
@@ -20,12 +21,14 @@ export class LocalIndexProcess extends EventEmitter implements IndexProcess {
 	}: { answers?: boolean; watch?: StartWatch } = {}) {
 		super();
 		this.#answers = answers;
-		this.#answer = answerer((reply) => this.emit('message', reply), { startWatch: watch });
+		this.#answer = answerer((reply) => this.emit('message', structuredClone(reply)), {
+			startWatch: watch
+		});
 	}
 
 	postMessage(request: IndexRequest, ports?: MessagePortMain[]): void {
 		this.requests.push(request);
-		if (this.#answers) void this.#answer(request, ports);
+		if (this.#answers) void this.#answer(structuredClone(request), ports);
 	}
 
 	/** The listings it was asked for, leaving out what it was told to serve. */
