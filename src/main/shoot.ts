@@ -14,6 +14,7 @@ import {
 	type MovePlan
 } from '../shared/move-plan.ts';
 import { moveErrors } from '../shared/move-errors.ts';
+import { foldChanges } from '../shared/pairing.ts';
 import { own } from '../shared/own.ts';
 import type {
 	DecisionRecord,
@@ -32,7 +33,7 @@ import type {
 import type { PreviewCache } from './cache.ts';
 import type { ExifQueue } from './exif.ts';
 import { exportRatings } from './export.ts';
-import { Folder, type FolderDeps } from './folder.ts';
+import { Folder } from './folder.ts';
 import type { Indexer, IndexWatch } from './index/indexer.ts';
 import { listFiles } from './index/list.ts';
 import { emit } from './log.ts';
@@ -53,11 +54,10 @@ export interface ShootDeps {
 	exiftool: ExifTool;
 	exif: ExifQueue;
 	cache: PreviewCache;
-	urls: Pick<FolderDeps, 'urlFor' | 'previewUrlFor'>;
 	/** Where move journals live. */
 	journals: string;
 	/** Lists the open folder one part at a time, then watches it. */
-	index: Pick<Indexer, 'list' | 'check' | 'stop'>;
+	index: Pick<Indexer, 'list' | 'check' | 'stop' | 'resume'>;
 	onItems: (batch: FolderItems) => void;
 	onChanged: (changes: FolderChanges) => void;
 	onMoveProgress: (done: number, total: number) => void;
@@ -71,6 +71,19 @@ const statsAtOnce = 64;
 
 /** Moved photos whose files go to the index process in one check. */
 const checkPhotos = 1000;
+
+/**
+ * Photos one rebuild of a folder's list takes in at most, as many as a part the index process sends,
+ * so the bookkeeping after it stays as short as one part's.
+ */
+const foldPhotos = 2000;
+
+/** A change the index process sent, and when it first heard of it. */
+interface Heard {
+	folder: Folder;
+	changes: ItemChanges;
+	heardAt?: number;
+}
 
 /** Decisions whose metadata is turned to JSON between pauses: 2,000 took main 17 to 21 ms. */
 const metaSlice = 1000;
@@ -97,6 +110,8 @@ export class Shoot {
 	#describing: Promise<unknown> = Promise.resolve();
 	/** Settles once every change heard of so far is in the open folder's list. */
 	#applying: Promise<void> = Promise.resolve();
+	/** Changes the index process saw that no rebuild of a folder's list has taken in yet, oldest first. */
+	#heard: Heard[] = [];
 	#notices: Notice[] = [];
 	/** Lets the rest of a listing held for the window's first photo go on. */
 	#release = () => {};
@@ -140,24 +155,25 @@ export class Shoot {
 			const early: Parameters<IndexWatch['changed']>[] = [];
 			let listed: Folder | undefined;
 			const asked = process.threadCpuUsage();
-			const parts = this.deps.index.list(absolute, {
-				// What starting the watcher cost main, which the perf check holds to a budget.
-				started: () => {
-					const { user, system } = process.threadCpuUsage(asked);
-					const mainMs = (user + system) / 1000;
-					emit({
-						watch: { action: 'start', root: absolute, mainMs: Math.round(mainMs * 10) / 10 }
-					});
+			const parts = this.deps.index.list(
+				absolute,
+				{
+					// What starting the watcher cost main, which the perf check holds to a budget.
+					started: () => {
+						const { user, system } = process.threadCpuUsage(asked);
+						const mainMs = (user + system) / 1000;
+						emit({
+							watch: { action: 'start', root: absolute, mainMs: Math.round(mainMs * 10) / 10 }
+						});
+					},
+					changed: (changes, heardAt) =>
+						listed ? this.#changed(listed, changes, heardAt) : early.push([changes, heardAt]),
+					failed: (error) => emit({ watch: { root: absolute } }, error)
 				},
-				changed: (changes, heardAt) =>
-					listed ? this.#changed(listed, changes, heardAt) : early.push([changes, heardAt]),
-				failed: (error) => emit({ watch: { root: absolute } }, error)
-			});
+				hold
+			);
 			const first = await parts.next();
-			const folder = new Folder(absolute, first.done ? [] : first.value, {
-				...this.deps,
-				...this.deps.urls
-			});
+			const folder = new Folder(absolute, first.done ? [] : first.value, this.deps);
 			this.folder = folder;
 			// An older folder's held listing goes on, to find it's no longer open and stop.
 			this.#release();
@@ -167,7 +183,12 @@ export class Shoot {
 			const firstMs = performance.now() - begin;
 			const rest = first.done
 				? Promise.resolve()
-				: Promise.resolve(shown).then(() => this.#listRest(folder, parts));
+				: Promise.resolve(shown).then(() => {
+						// The index process holds the rest of the walk until now, so it serves the first photo
+						// instead of pairing a card's worth of files. A folder opened since has its own hold.
+						if (this.folder === folder) this.deps.index.resume();
+						return this.#listRest(folder, parts);
+					});
 			// Saving waits for the whole listing, so it never holds up the first photo.
 			this.#listing = rest.then(() => {
 				listed = folder;
@@ -470,29 +491,52 @@ export class Shoot {
 	}
 
 	/**
-	 * Takes in what the index process saw change in a folder it listed, one change after another,
-	 * since each rebuilds the list the last one left. A move's own changes go out with its result
-	 * instead.
+	 * Takes in what the index process saw change in a folder it listed. Each rebuild of the list takes
+	 * in the changes heard since the one before, folded into one, up to `foldPhotos` photos: a move of
+	 * 45,000 photos is heard as dozens of changes, and rebuilding the list of 50,000 for each one
+	 * allocated gigabytes on main. A move's own changes go out with its result instead.
 	 */
 	#changed(folder: Folder, changes: ItemChanges, heardAt?: number): void {
-		this.#applying = this.#applying.then(() => this.#apply(folder, changes, heardAt));
+		if (this.#heard.push({ folder, changes, heardAt }) > 1) return;
+		this.#applying = this.#applying.then(() => this.#apply());
 	}
 
-	async #apply(folder: Folder, changes: ItemChanges, heardAt?: number): Promise<void> {
-		const root = folder.path;
-		await folder.applyChanges(changes);
-		void this.deps.store.setItemCount(root, folder.items.length);
-		const { added, removed, changed } = changes;
-		emit({
-			watch: {
-				root,
-				added: added.length,
-				removed: removed.length,
-				changed: changed.length,
-				heardAt
+	async #apply(): Promise<void> {
+		for (let next = this.#heard[0]; next; next = this.#heard[0]) {
+			const { folder } = next;
+			const root = folder.path;
+			const its: Heard[] = [];
+			let taken = 0;
+			for (let each = this.#heard[0]; each?.folder === folder; each = this.#heard[0]) {
+				const { added, removed, changed } = each.changes;
+				const size = added.length + removed.length + changed.length;
+				if (its.length > 0 && taken + size > foldPhotos) break;
+				taken += size;
+				its.push(each);
+				this.#heard.shift();
 			}
-		});
-		if (!this.#moving) this.deps.onChanged({ path: root, ...changes });
+			await folder.applyChanges(
+				foldChanges(
+					its.map(({ changes }) => changes),
+					(id) => folder.has(id)
+				)
+			);
+			void this.deps.store.setItemCount(root, folder.items.length);
+			// The window rebuilds its own list for each, in order.
+			for (const { changes, heardAt } of its) {
+				const { added, removed, changed } = changes;
+				emit({
+					watch: {
+						root,
+						added: added.length,
+						removed: removed.length,
+						changed: changed.length,
+						heardAt
+					}
+				});
+				if (!this.#moving) this.deps.onChanged({ path: root, ...changes });
+			}
+		}
 	}
 
 	async close(): Promise<void> {

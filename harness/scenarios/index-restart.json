@@ -1,0 +1,47 @@
+{
+	"$schema": "../scenario.schema.json",
+	"description": "The folder index process dies mid-burst: photos and RAW previews keep loading from the one that replaces it.",
+	"fixture": {
+		"bulk": {
+			"count": 40,
+			"pattern": "DSC_{n}.JPG",
+			"raw": "ARW"
+		}
+	},
+	"steps": [
+		{
+			"open": true
+		},
+		{
+			"key": "ArrowRight",
+			"times": 5,
+			"delayMs": 100
+		},
+		{
+			"killIndex": true
+		},
+		{
+			"key": "ArrowRight",
+			"times": 20,
+			"delayMs": 100,
+			"label": "decide past what was decoded before the kill",
+			"expect": {
+				"screen": "viewer",
+				"cursor": 25,
+				"current": "dsc_0026",
+				"displayState": "ready",
+				"lastPaintMs": 250
+			}
+		},
+		{
+			"hold": "Space",
+			"expect": {
+				"variant": "raw",
+				"displayState": "ready"
+			}
+		},
+		{
+			"release": "Space"
+		}
+	]
+}
