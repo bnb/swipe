@@ -374,6 +374,33 @@ describe('Shoot watching', () => {
 		);
 	});
 
+	it("should take in no more than a part's worth of photos per rebuild", async () => {
+		// Arrange
+		await shoot.open(photos);
+		await shoot.idle();
+		const folder = shoot.folder;
+		assert(folder && local);
+		const rebuilds = vi.spyOn(folder, 'applyChanges');
+		const listing = local.requests.findLast((request) => 'root' in request);
+		assert(listing);
+		const heard = ['X', 'Y'].map((prefix) => ({
+			added: Array.from({ length: 1500 }, (_, index) => {
+				const name = `${prefix}_${String(index).padStart(4, '0')}`;
+				return { id: name.toLowerCase(), name, jpeg: `${name}.JPG` };
+			}),
+			removed: [],
+			changed: []
+		}));
+
+		// Act
+		for (const each of heard) local.emit('message', { id: listing.id, changes: each });
+		await shoot.idle();
+
+		// Assert
+		expect(rebuilds).toHaveBeenCalledTimes(2);
+		expect(shoot.folder?.items).toHaveLength(3002);
+	});
+
 	it('should stay quiet about files that are not photos', async () => {
 		// Arrange
 		await shoot.open(photos);
