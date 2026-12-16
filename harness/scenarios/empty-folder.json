@@ -31,7 +31,7 @@
 			"key": "s",
 			"expect": {
 				"stats": true,
-				"text": ["Decide on a few photos"]
+				"text": ["No stats yet. Cull a few photos first."]
 			}
 		},
 		{

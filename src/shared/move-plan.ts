@@ -2,7 +2,7 @@ import { own } from './own.ts';
 import type { Decision, Decisions, Item, MoveFolders } from './types.ts';
 import { sidecarName } from './xmp.ts';
 
-export const defaultMoveFolders: MoveFolders = { super: 'super', hot: 'hot', not: 'not' };
+export const defaultMoveFolders: MoveFolders = { super: 'super', hot: 'keep', not: 'reject' };
 
 /**
  * Why a decision folder name won't do, as a one-line hint, or undefined when it's fine. A
@@ -82,8 +82,36 @@ const plannedFile = (
 	optional: optional || undefined
 });
 
+/** The file a photo is listed under: its JPEG, else its RAW. */
+const primaryOf = (item: Item) => item.jpeg ?? item.raw ?? item.name;
+
 /** The AppleDouble file (`._name`) macOS keeps a file's metadata in on exFAT, FAT and the like. */
 const appleDoubleOf = (path: string) => under(dirOf(path), `._${baseOf(path)}`);
+
+/** The folder names from before Keep and Reject, which earlier moves used. */
+const earlierMoveFolders: MoveFolders = { super: 'super', hot: 'hot', not: 'not' };
+
+/**
+ * The folder names a move in this folder uses, per decision. Photos an earlier move put in a
+ * top-level folder, under the saved name or the earlier default, keep that folder, so a second
+ * move never splits a decision across two names. Otherwise the saved name counts only when
+ * someone chose it: before the rename, every preview saved the earlier defaults.
+ */
+export function resolveMoveFolders(items: Item[], saved: MoveFolders): MoveFolders {
+	// Lower case, as macOS folders ignore case. A photo at the top has no folder.
+	const topFolders = new Set(
+		items.map((item) => dirOf(primaryOf(item)).toLowerCase().split('/', 1).join(''))
+	);
+	topFolders.delete('');
+	const resolved = { ...defaultMoveFolders };
+	for (const decision of ['super', 'hot', 'not'] as const) {
+		const chosen = saved[decision];
+		const earlier = earlierMoveFolders[decision];
+		const inUse = [chosen, earlier].find((name) => topFolders.has(name.toLowerCase()));
+		resolved[decision] = inUse ?? (chosen === earlier ? defaultMoveFolders[decision] : chosen);
+	}
+	return resolved;
+}
 
 /**
  * What moving decided photos into their decision's folder would do. Each photo moves whole:
@@ -118,7 +146,7 @@ export function planMoves(
 			plan.undecided++;
 			continue;
 		}
-		const primary = item.jpeg ?? item.raw ?? item.name;
+		const primary = primaryOf(item);
 		const target = folders[decision];
 		// A photo keeps its subfolders under the decision folder, so same-named photos from two
 		// card folders both move. One already in a decision folder swaps only that first part.

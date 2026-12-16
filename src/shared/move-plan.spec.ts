@@ -3,10 +3,15 @@ import {
 	defaultMoveFolders,
 	folderNameProblem,
 	planMoves,
+	resolveMoveFolders,
 	validFolderName,
 	type FileInfo
 } from './move-plan.ts';
-import type { Decision, DecisionRecord, Item } from './types.ts';
+import type { Decision, DecisionRecord, Item, MoveFolders } from './types.ts';
+
+// These tests are about how photos move, so they name the folders themselves; the defaults have
+// their own tests below.
+const folders: MoveFolders = { super: 'super', hot: 'hot', not: 'not' };
 
 describe('planMoves', () => {
 	it('should move each decided photo whole into its decision folder', () => {
@@ -14,7 +19,7 @@ describe('planMoves', () => {
 		const items = [pair('DSC_0001', ['DSC_0001.THM'])];
 
 		// Act
-		const plan = planMoves(items, decisions({ dsc_0001: 'super' }), defaultMoveFolders, sizes);
+		const plan = planMoves(items, decisions({ dsc_0001: 'super' }), folders, sizes);
 
 		// Assert
 		expect(plan.moves).toEqual([
@@ -38,7 +43,7 @@ describe('planMoves', () => {
 		const items = [pair('DSC_0001', ['DSC_0001.XMP'])];
 
 		// Act
-		const plan = planMoves(items, decisions({ dsc_0001: 'hot' }), defaultMoveFolders, sizes);
+		const plan = planMoves(items, decisions({ dsc_0001: 'hot' }), folders, sizes);
 
 		// Assert
 		expect(plan.moves[0]?.files.map((file) => file.from)).toEqual([
@@ -53,7 +58,7 @@ describe('planMoves', () => {
 		const items = [pair('A'), pair('super/B'), pair('C')];
 
 		// Act
-		const plan = planMoves(items, decisions({ 'super/b': 'super' }), defaultMoveFolders, sizes);
+		const plan = planMoves(items, decisions({ 'super/b': 'super' }), folders, sizes);
 
 		// Assert
 		expect(plan.moves).toEqual([]);
@@ -63,12 +68,7 @@ describe('planMoves', () => {
 
 	it('should move a photo from one decision folder to another when its decision changed', () => {
 		// Act
-		const plan = planMoves(
-			[pair('hot/A')],
-			decisions({ 'hot/a': 'not' }),
-			defaultMoveFolders,
-			sizes
-		);
+		const plan = planMoves([pair('hot/A')], decisions({ 'hot/a': 'not' }), folders, sizes);
 
 		// Assert
 		expect(plan.moves[0]?.files[0]).toMatchObject({ from: 'hot/A.JPG', to: 'not/A.JPG' });
@@ -84,7 +84,7 @@ describe('planMoves', () => {
 				'dcim/101msdcf/dsc_1': 'hot',
 				'not/dcim/102msdcf/dsc_1': 'hot'
 			}),
-			defaultMoveFolders,
+			folders,
 			sizes
 		);
 
@@ -102,7 +102,7 @@ describe('planMoves', () => {
 		const plan = planMoves(
 			[pair('hot/DCIM/100MSDCF/DSC_1')],
 			decisions({ 'hot/dcim/100msdcf/dsc_1': 'hot' }),
-			defaultMoveFolders,
+			folders,
 			sizes
 		);
 
@@ -119,7 +119,7 @@ describe('planMoves', () => {
 		const plan = planMoves(
 			items,
 			decisions({ 'not/dsc_1': 'hot', 'super/dsc_1': 'hot' }),
-			defaultMoveFolders,
+			folders,
 			sizes
 		);
 
@@ -136,7 +136,7 @@ describe('planMoves', () => {
 		const listed = new Set(['DCIM/._DSC_1.JPG', 'DCIM/._DSC_1.THM']);
 
 		// Act
-		const plan = planMoves(items, decisions({ 'dcim/dsc_1': 'hot' }), defaultMoveFolders, (path) =>
+		const plan = planMoves(items, decisions({ 'dcim/dsc_1': 'hot' }), folders, (path) =>
 			listed.has(path) ? { bytes: 4096, mtimeMs: 1 } : sizes(path)
 		);
 
@@ -153,12 +153,7 @@ describe('planMoves', () => {
 		const crafted: Item = { id: 'x', name: 'x', jpeg: '../x.JPG', raw: '/etc/x.NEF' };
 
 		// Act
-		const plan = planMoves(
-			[crafted, pair('A')],
-			decisions({ x: 'hot', a: 'hot' }),
-			defaultMoveFolders,
-			sizes
-		);
+		const plan = planMoves([crafted, pair('A')], decisions({ x: 'hot', a: 'hot' }), folders, sizes);
 
 		// Assert
 		expect(plan.moves.map((move) => move.id)).toEqual(['a']);
@@ -170,7 +165,7 @@ describe('planMoves', () => {
 		const plan = planMoves(
 			[pair('A')],
 			decisions({ a: 'not' }),
-			{ ...defaultMoveFolders, not: 'rejects' },
+			{ ...folders, not: 'rejects' },
 			sizes
 		);
 
@@ -183,7 +178,7 @@ describe('planMoves', () => {
 		const plan = planMoves(
 			[pair('A'), pair('B'), pair('C')],
 			decisions({ a: 'hot', b: 'hot', c: 'not' }),
-			defaultMoveFolders,
+			folders,
 			sizes
 		);
 
@@ -193,6 +188,46 @@ describe('planMoves', () => {
 			hot: { photos: 2, bytes: 48 },
 			not: { photos: 1, bytes: 24 }
 		});
+	});
+});
+
+describe('resolveMoveFolders', () => {
+	it('should give a folder no move has touched the default names', () => {
+		// Act
+		const names = resolveMoveFolders([pair('DSC_1'), pair('DCIM/100A/DSC_2')], defaultMoveFolders);
+
+		// Assert
+		expect(names).toEqual({ super: 'super', hot: 'keep', not: 'reject' });
+	});
+
+	it('should use a name someone chose, but not the old defaults every preview used to save', () => {
+		// Act
+		const names = resolveMoveFolders([pair('DSC_1')], { super: 'best', hot: 'hot', not: 'trash' });
+
+		// Assert
+		expect(names).toEqual({ super: 'best', hot: 'keep', not: 'trash' });
+	});
+
+	it('should keep hot and not where an earlier move put photos, ignoring case', () => {
+		// Act
+		const names = resolveMoveFolders(
+			[pair('DSC_1'), pair('HOT/DSC_2'), { id: 'not/dsc_3', name: 'DSC_3', raw: 'not/DSC_3.NEF' }],
+			defaultMoveFolders
+		);
+
+		// Assert
+		expect(names).toEqual({ super: 'super', hot: 'hot', not: 'not' });
+	});
+
+	it('should prefer the chosen name when both it and the old one hold photos', () => {
+		// Act
+		const names = resolveMoveFolders([pair('hot/DSC_1'), pair('picks/DSC_2')], {
+			...defaultMoveFolders,
+			hot: 'picks'
+		});
+
+		// Assert
+		expect(names.hot).toBe('picks');
 	});
 });
 

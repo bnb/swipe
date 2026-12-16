@@ -1,6 +1,8 @@
 import { toast } from 'svelte-sonner';
 import { newlyUnlocked, type Achievement, type Metrics } from '../../shared/achievements.ts';
 import { fromColumns } from '../../shared/decision-columns.ts';
+import { moveFailure } from '../../shared/move-errors.ts';
+import { defaultMoveFolders, validFolderName } from '../../shared/move-plan.ts';
 import type { Paint } from '../../shared/harness.ts';
 import { filterItems, resumeCursor, Session } from '../../shared/session.ts';
 import { applyChanges, mergeItems } from '../../shared/pairing.ts';
@@ -15,6 +17,7 @@ import type {
 	FolderView,
 	Item,
 	ItemMeta,
+	MoveFolders,
 	MovePreview,
 	MoveResult,
 	Settings,
@@ -69,10 +72,12 @@ export class Culler {
 	/** The move dialog's state: a plan to confirm, progress, or what happened. */
 	move = $state.raw<
 		| { step: 'plan'; preview: MovePreview }
-		| { step: 'moving'; done: number; total: number }
+		| { step: 'moving'; done: number; total: number; undo: boolean }
 		| { step: 'result'; result: MoveResult; undo: boolean }
 		| undefined
 	>();
+	/** The folder names the move dialog shows: main's pick for this folder, then any edits. */
+	moveFolders = $state.raw<MoveFolders>(defaultMoveFolders);
 	streak = $state(0);
 	/** Supers this session, which the view marks with a brief glow. */
 	supers = $state(0);
@@ -183,7 +188,7 @@ export class Culler {
 		}
 		const { folder } = result;
 		if (folder.setAside) {
-			toast("This folder's saved decisions couldn't be read, so they were set aside.");
+			toast("Couldn't read this folder's saved decisions, so it's starting fresh.");
 		}
 		this.#others = noOthers;
 		this.#otherStats = undefined;
@@ -389,7 +394,7 @@ export class Culler {
 		const unsaved = this.session.peek(id);
 		this.api.decide(path, id, record).catch(() => {
 			if (this.folderPath !== path || !this.session.takeBack(id, unsaved, before)) return;
-			toast.error("Couldn't save a decision, so it was taken back");
+			toast.error("Couldn't save that decision. Try again.");
 		});
 	}
 
@@ -416,9 +421,9 @@ export class Culler {
 		const path = this.folderPath;
 		if (!path) return undefined;
 		this.confirmExport = false;
-		const id = toast.loading('Writing sidecars');
+		const id = toast.loading('Exporting ratings');
 		const off = this.api.onExportProgress((done, total) =>
-			toast.loading(`Writing sidecars: ${done} of ${total}`, { id })
+			toast.loading(`Exporting ratings: ${done} of ${total}`, { id })
 		);
 		let result: ExportResult;
 		try {
@@ -433,20 +438,24 @@ export class Culler {
 		const total = result.written + result.cleared;
 		if (result.failed.length > 0) {
 			toast.error(
-				`Couldn't write ${result.failed.length} of ${total + result.failed.length} sidecars`,
+				`Couldn't export ratings for ${result.failed.length} of ${total + result.failed.length} photos. Check that the folder isn't read-only.`,
 				{ id }
 			);
 		} else {
-			toast.success(`Wrote ${total} sidecar${total === 1 ? '' : 's'}`, { id });
+			toast.success(`Exported ratings for ${total} photo${total === 1 ? '' : 's'}`, { id });
 		}
 		return result;
 	}
 
-	/** Plans moving decided photos into their folders and opens the dialog to confirm it. */
-	async previewMove(): Promise<void> {
+	/**
+	 * Plans moving decided photos into their folders and opens the dialog to confirm it. Without
+	 * `folders`, main picks this folder's names.
+	 */
+	async previewMove(folders?: MoveFolders): Promise<void> {
 		const path = this.folderPath;
 		if (!path) return;
-		const preview = await this.api.previewMove(path, this.settings.moveFolders);
+		const preview = await this.api.previewMove(path, folders);
+		this.moveFolders = preview.folders;
 		this.move = { step: 'plan', preview };
 	}
 
@@ -454,9 +463,9 @@ export class Culler {
 	async runMove(back = false): Promise<void> {
 		const path = this.folderPath;
 		if (!path) return;
-		this.move = { step: 'moving', done: 0, total: 0 };
+		this.move = { step: 'moving', done: 0, total: 0, undo: back };
 		const off = this.api.onMoveProgress((done, total) => {
-			if (this.move?.step === 'moving') this.move = { step: 'moving', done, total };
+			if (this.move?.step === 'moving') this.move = { step: 'moving', done, total, undo: back };
 		});
 		try {
 			const result = await (back ? this.api.undoMove(path) : this.api.move(path));
@@ -466,16 +475,23 @@ export class Culler {
 		} catch (error) {
 			this.move = undefined;
 			toast.error(back ? "Couldn't undo the move" : "Couldn't move the photos", {
-				description: error instanceof Error ? error.message : String(error)
+				description: moveFailure(error)
 			});
 		} finally {
 			off();
 		}
 	}
 
-	/** Saves new names for the decision folders. */
+	/**
+	 * Renames one decision folder in the dialog. A name that will do is saved for later moves and
+	 * planned with at once.
+	 */
 	setMoveFolder(decision: Decision, name: string): void {
+		this.moveFolders = { ...this.moveFolders, [decision]: name };
+		if (!validFolderName(name)) return;
 		void this.#saveSettings({ moveFolders: { ...this.settings.moveFolders, [decision]: name } });
+		if (Object.values(this.moveFolders).every(validFolderName))
+			void this.previewMove(this.moveFolders);
 	}
 
 	/**
