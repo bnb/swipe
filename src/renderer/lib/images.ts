@@ -257,7 +257,8 @@ export class ImageCache {
 			// extracts it again.
 			const asked = this.#asked.get(item.id);
 			if (variant === 'raw' && !again && asked) {
-				delete asked.preview;
+				// Cleared, not deleted: a deleted field would give the record a new, slower shape.
+				asked.preview = undefined;
 				return this.#load(item, variant, true);
 			}
 			return { state: 'error', reason: reasonOf(error) };
