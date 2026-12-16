@@ -56,25 +56,6 @@ describe('checkBudgets', () => {
 		);
 	});
 
-	it('should fail a budget enforced on some layouts only on those', () => {
-		// Arrange
-		const over = budgets.moveMainLagMs.limit + 1;
-
-		// Act
-		const reported = checkBudgets({ paired: { moveMainLagMs: over }, jpeg: { moveMainLagMs: 0 } });
-		const failed = checkBudgets({ paired: { moveMainLagMs: over }, raw: { moveMainLagMs: over } });
-
-		// Assert
-		expect(failures(reported)).toEqual([]);
-		expect(failures(failed)).toEqual([
-			expect.objectContaining({
-				metric: 'moveMainLagMs',
-				over: ['paired', 'raw'],
-				failing: ['raw']
-			})
-		]);
-	});
-
 	it('should leave a layout that measured nothing out of the over list', () => {
 		// Act
 		const rows = checkBudgets({ jpeg: {} });

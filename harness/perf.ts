@@ -614,11 +614,7 @@ export async function perf(argv: string[]): Promise<void> {
 			(layout) => `${format(row.values[layout])}${row.over.includes(layout) ? ' !' : ''}`
 		),
 		format(row.limit),
-		row.enforce === true
-			? 'enforced'
-			: row.enforce
-				? `enforced on ${row.enforce.join(', ')}`
-				: 'report'
+		row.enforce ? 'enforced' : 'report'
 	]);
 	const widths = header.map((_, column) =>
 		Math.max(...[header, ...lines].map((line) => elementAt(line, column).length))
