@@ -660,11 +660,11 @@ function make(wrap: Wrap = (listing) => listing): Shoot {
 		exiftool,
 		exif: new ExifQueue(exiftool),
 		cache: new PreviewCache(join(base, 'previews'), 10_000_000),
-		urls: { urlFor: (path) => path, previewUrlFor: (id) => id },
 		journals: join(base, 'moves'),
 		index: {
-			list: (root, watch) => wrap(indexer.list(root, watch)),
+			list: (root, watch, hold) => wrap(indexer.list(root, watch, hold)),
 			check: (paths) => indexer.check(paths),
+			resume: () => indexer.resume(),
 			stop: () => indexer.stop()
 		},
 		onItems: (part) => parts.push(part),

@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import type { MessagePortMain } from 'electron';
 import { answerer, type IndexProcess, type IndexRequest } from '../src/main/index/indexer.ts';
 import type { StartWatch } from '../src/main/index/watch.ts';
 import { ManualWatch } from './manual-watch.ts';
@@ -22,9 +23,14 @@ export class LocalIndexProcess extends EventEmitter implements IndexProcess {
 		this.#answer = answerer((reply) => this.emit('message', reply), { startWatch: watch });
 	}
 
-	postMessage(request: IndexRequest): void {
+	postMessage(request: IndexRequest, ports?: MessagePortMain[]): void {
 		this.requests.push(request);
-		if (this.#answers) void this.#answer(request);
+		if (this.#answers) void this.#answer(request, ports);
+	}
+
+	/** The listings it was asked for, leaving out what it was told to serve. */
+	get lists(): IndexRequest[] {
+		return this.requests.filter((request) => 'root' in request);
 	}
 
 	die(): void {

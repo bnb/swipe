@@ -80,7 +80,7 @@ export const budgets = {
 		enforce: false,
 		what: 'main process RSS, peak'
 	},
-	rendererMB: { limit: 400, enforce: false, what: 'renderer working set, peak' },
+	rendererMB: { limit: 400, enforce: true, what: 'renderer working set, peak' },
 	rendererGrowthMB: {
 		limit: 25,
 		enforce: false,

@@ -57,9 +57,7 @@ beforeAll(async () => {
 	const items = await listItems(photos);
 	deps = {
 		exif: new ExifQueue(exiftool),
-		cache: new PreviewCache(join(dir, 'cache'), 10_000_000),
-		urlFor: (path) => `test://${path}`,
-		previewUrlFor: (id) => `preview://${id}`
+		cache: new PreviewCache(join(dir, 'cache'), 10_000_000)
 	};
 	folder = new Folder(photos, items, deps);
 });
@@ -70,14 +68,21 @@ afterAll(async () => {
 	await rm(dir, { recursive: true, force: true });
 });
 
-describe('Folder.serves', () => {
-	it('should serve exactly the photo files it listed', async () => {
+describe('Folder confinement', () => {
+	it('should give a photo linked outside the folder no file, only an error', async () => {
+		// Arrange
+		const inside = join(dir, 'links');
+		await writeFixture(inside, {
+			files: [{ name: 'LINK_OUT.JPG', kind: 'symlink', target: join(photos, 'DSC_0001.JPG') }]
+		});
+		const linked = new Folder(inside, await listItems(inside), deps);
+
+		// Act
+		const prepared = await linked.prepare('link_out');
+
 		// Assert
-		expect(await folder.serves(join(photos, 'DSC_0001.JPG'))).toBe(true);
-		expect(await folder.serves(join(photos, 'dsc_0001.nef'))).toBe(true);
-		expect(await folder.serves(join(photos, 'notes.txt'))).toBe(false);
-		expect(await folder.serves(join(photos, '..', 'outside.JPG'))).toBe(false);
-		expect(await folder.serves('/etc/hosts')).toBe(false);
+		expect(prepared.jpeg).toBeUndefined();
+		expect(prepared.error).toBe('Links outside the folder');
 	});
 });
 
@@ -96,7 +101,6 @@ describe('Folder.addItems', () => {
 
 		// Assert
 		expect(later.items).toEqual(items);
-		expect(await later.serves(join(photos, 'PORTRAIT.JPG'))).toBe(true);
 		expect((await later.prepare('portrait')).jpeg).toBeDefined();
 	});
 });
@@ -164,7 +168,6 @@ describe('Folder.applyChanges', () => {
 		// Assert
 		expect(own.items.map((item) => item.id)).toContain('new');
 		expect(own.items.map((item) => item.id)).not.toContain(gone.id);
-		expect(await own.serves(join(photos, gone.jpeg ?? gone.raw ?? ''))).toBe(false);
 		expect(await own.prepare(gone.id)).toEqual({ id: gone.id, error: 'Not in this folder' });
 	});
 });
@@ -177,7 +180,7 @@ describe('Folder.prepare', () => {
 		// Assert
 		expect(prepared).toEqual({
 			id: 'dsc_0001',
-			jpeg: { url: `test://${join(photos, 'DSC_0001.JPG')}`, width: 600, height: 400 }
+			jpeg: { file: { photo: join(photos, 'DSC_0001.JPG') }, width: 600, height: 400 }
 		});
 	});
 
@@ -203,7 +206,7 @@ describe('Folder.prepare', () => {
 		const prepared = await folder.prepare('broken');
 
 		// Assert
-		expect(prepared.jpeg?.url).toContain('BROKEN.JPG');
+		expect(prepared.jpeg?.file).toEqual({ photo: join(photos, 'BROKEN.JPG') });
 		expect(prepared.jpeg?.width).toBeUndefined();
 	});
 
@@ -259,8 +262,8 @@ describe('Folder.rawPreview', () => {
 		const preview = await folder.rawPreview('dsc_0001');
 
 		// Assert
-		expect(preview).toEqual({ url: 'preview://dsc_0001', width: 600, height: 400 });
-		const path = (await folder.previewFile('dsc_0001')) ?? '';
+		expect(preview).toMatchObject({ width: 600, height: 400 });
+		const path = preview && 'preview' in preview.file ? preview.file.preview : '';
 		expect(path.startsWith(join(dir, 'cache'))).toBe(true);
 		expect(await sharp(await readFile(path)).metadata()).toMatchObject({ width: 600, height: 400 });
 	});
@@ -359,7 +362,7 @@ describe('Folder.rawPreview', () => {
 	});
 });
 
-describe('Folder.previewFile', () => {
+describe('Folder.rawPreview after the cache changed', () => {
 	it('should extract a preview again after the cache evicted it', async () => {
 		// Arrange: a one-byte cache keeps only the newest preview.
 		const small = new Folder(photos, await listItems(photos), {
@@ -370,7 +373,8 @@ describe('Folder.previewFile', () => {
 		await small.rawPreview('a7_0002');
 
 		// Act
-		const path = (await small.previewFile('dsc_0001')) ?? '';
+		const preview = await small.rawPreview('dsc_0001');
+		const path = preview && 'preview' in preview.file ? preview.file.preview : '';
 
 		// Assert
 		expect(await sharp(await readFile(path)).metadata()).toMatchObject({ width: 600, height: 400 });
@@ -384,18 +388,10 @@ describe('Folder.previewFile', () => {
 		const empty = new Folder(odd, await listItems(odd), folder.deps);
 
 		// Act
-		const path = await empty.previewFile('empty');
+		const preview = await empty.rawPreview('empty').catch(() => null);
 
 		// Assert
-		expect(path).toBeUndefined();
-	});
-
-	it('should have no file for a photo without a RAW', async () => {
-		// Act
-		const path = await folder.previewFile('portrait');
-
-		// Assert
-		expect(path).toBeUndefined();
+		expect(preview).toBeNull();
 	});
 });
 

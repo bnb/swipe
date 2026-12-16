@@ -114,12 +114,14 @@
 		const offOpen = culler.api.onOpenPath((path) => void culler.open(path));
 		const offChanged = culler.api.onFolderChanged((changes) => culler.folderChanged(changes));
 		const offItems = culler.api.onFolderItems((batch) => culler.folderItems(batch));
+		const offFiles = culler.api.onFilesReset(() => culler.reconnectFiles());
 		void showNotices();
 		return () => {
 			offMenu();
 			offOpen();
 			offChanged();
 			offItems();
+			offFiles();
 			culler.cache?.dispose();
 		};
 	});

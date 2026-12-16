@@ -31,8 +31,28 @@ export interface ItemMeta {
 	rawBytes?: number;
 }
 
+/**
+ * Where a picture's bytes come from: a photo in the open folder, or a RAW preview in the cache, by
+ * absolute path. The folder index process serves both; see `src/main/index/files.ts`.
+ */
+export type PictureFile = { photo: string } | { preview: string };
+
+/** What a decode worker asks the folder index process for, on its own port. */
+export type FileRequest = { id: number } & PictureFile;
+
+/** The answer: the file's bytes, or why not. */
+export type FileReply =
+	| { id: number; bytes: Uint8Array<ArrayBuffer> }
+	| { id: number; error: string };
+
+/**
+ * What the page posts to its own window, with one end of a new channel, for the preload to hand to
+ * main: MessagePorts can't cross the context bridge.
+ */
+export const filesPortMessage = 'swipe:files-port';
+
 export interface ImageSource {
-	url: string;
+	file: PictureFile;
 	/** Display size after EXIF orientation, when known. */
 	width?: number;
 	height?: number;
@@ -219,6 +239,8 @@ export interface SwipeApi {
 	onOpenPath(listener: (path: string) => void): () => void;
 	onFolderChanged(listener: (changes: FolderChanges) => void): () => void;
 	onFolderItems(listener: (batch: FolderItems) => void): () => void;
+	/** The folder index process started again: every decode worker needs a new port to it. */
+	onFilesReset(listener: () => void): () => void;
 	onMoveProgress(listener: (done: number, total: number) => void): () => void;
 	onExportProgress(listener: (done: number, total: number) => void): () => void;
 	harness: boolean;

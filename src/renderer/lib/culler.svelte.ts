@@ -7,21 +7,22 @@ import type { Paint } from '../../shared/harness.ts';
 import { filterItems, resumeCursor, Session } from '../../shared/session.ts';
 import { applyChanges, mergeItems } from '../../shared/pairing.ts';
 import { computeStats, pace, StatsTally, type Stats } from '../../shared/stats.ts';
-import type {
-	Decision,
-	DecisionRecord,
-	ExportResult,
-	Filter,
-	FolderChanges,
-	FolderItems,
-	FolderView,
-	Item,
-	ItemMeta,
-	MoveFolders,
-	MovePreview,
-	MoveResult,
-	Settings,
-	SwipeApi
+import {
+	filesPortMessage,
+	type Decision,
+	type DecisionRecord,
+	type ExportResult,
+	type Filter,
+	type FolderChanges,
+	type FolderItems,
+	type FolderView,
+	type Item,
+	type ItemMeta,
+	type MoveFolders,
+	type MovePreview,
+	type MoveResult,
+	type Settings,
+	type SwipeApi
 } from '../../shared/types.ts';
 import { decoderPool } from './decoders.ts';
 import { ImageCache, primaryVariant, type Variant } from './images.ts';
@@ -47,7 +48,7 @@ const noOthers = { decided: 0, supers: 0, finished: 0 };
 const paceWindow = 20;
 
 /** One pool for the window's life, so opening a folder doesn't start new workers. */
-const decode = decoderPool(4);
+const decoders = decoderPool(4, (port) => window.postMessage(filesPortMessage, '*', [port]));
 /** About six screen-size camera JPEGs at 2880 x 1920, or eighteen RAW previews. */
 const maxBytes = 128 * 2 ** 20;
 
@@ -130,6 +131,11 @@ export class Culler {
 		this.achievements = achievements;
 		this.settings = $state.raw(settings);
 		this.box = box;
+	}
+
+	/** The folder index process started again: every decode worker needs a new port to it. */
+	reconnectFiles(): void {
+		decoders.reconnect();
 	}
 
 	get folderPath(): string | undefined {
@@ -291,7 +297,7 @@ export class Culler {
 			},
 			box: this.box,
 			concurrency: 4,
-			decode,
+			decode: decoders.decode,
 			maxBytes
 		});
 		this.status = { kind: 'ready', path: folder.path };
