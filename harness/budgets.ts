@@ -73,12 +73,17 @@ export const budgets = {
 		what: '200 decisions at 10/s with 90% decided, main event-loop delay, max'
 	},
 	mainRssMB: {
-		// Held back by a decided folder: main holds and parses all 45,000 decisions, and V8 keeps the
-		// young generation that grew doing it, so main sits at 306 to 353 MB before any move, on about
-		// 190 MB of Electron's own. The follow-up moves the decision store into the index process.
+		limit: 300,
+		enforce: true,
+		what: 'main process RSS, peak from launch through 200 decisions and stats'
+	},
+	moveMainRssMB: {
+		// Export, the move plan and the move itself all run on main, and their garbage and buffers keep
+		// main at 420 to 440 MB once a move of 45,000 is done. Moving them into the index process is
+		// what would bring it down.
 		limit: 300,
 		enforce: false,
-		what: 'main process RSS, peak'
+		what: 'main process RSS after exporting, planning and moving every decision'
 	},
 	rendererMB: { limit: 400, enforce: true, what: 'renderer working set, peak' },
 	rendererGrowthMB: {

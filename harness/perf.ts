@@ -419,6 +419,8 @@ async function measure(
 	const { decided, photos } =
 		mode === 'decided' ? await seed(folder, userData) : { decided: 0, photos: 0 };
 	const probe = new Probe(userData);
+	/** Main's peak before an export or move, which `moveMainRssMB` holds apart. */
+	let mainRssMB: number | undefined;
 	await probe.launch();
 	try {
 		await probe.sample();
@@ -473,6 +475,8 @@ async function measure(
 				achievementsP95Ms: percentile(await probe.achievementMs(), 0.95),
 				statsOpenMs: await probe.statsOpenMs()
 			});
+			await probe.sample();
+			mainRssMB = probe.peaks.mainRssMB;
 			await probe.mainLag();
 			into.exportMsPerSidecar = (await probe.exportMs()) / decided;
 			into.exportMainLagMs = await probe.mainLag();
@@ -481,13 +485,14 @@ async function measure(
 			run.move = move;
 			into.moveMsPerPhoto = move.moveMs / move.moved;
 			into.moveMainLagMs = move.mainLagMs;
+			into.moveMainRssMB = (await probe.sample()).mainRssMB;
 		}
 		await probe.sample();
 	} finally {
 		await probe.close();
 		Object.assign(raw.at(-1) ?? {}, { peaks: probe.peaks });
 		Object.assign(into, {
-			mainRssMB: Math.max(into.mainRssMB ?? 0, probe.peaks.mainRssMB),
+			mainRssMB: Math.max(into.mainRssMB ?? 0, mainRssMB ?? probe.peaks.mainRssMB),
 			rendererMB: Math.max(into.rendererMB ?? 0, probe.peaks.rendererMB),
 			exiftoolMB: Math.max(into.exiftoolMB ?? 0, probe.peaks.exiftoolMB)
 		});
