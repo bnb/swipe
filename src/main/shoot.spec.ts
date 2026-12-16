@@ -46,6 +46,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+	vi.restoreAllMocks();
 	await shoot.close();
 	await shoot.deps.store.flush();
 	await rm(base, { recursive: true, force: true });
@@ -239,6 +240,7 @@ describe('Shoot.move', () => {
 		expect(moved.folder.decisions.ids.toSorted()).toEqual(['reject/dsc_0002', 'super/dsc_0001']);
 		expect(moved.folder.canUndoMove).toBe(true);
 		expect(undone.moved).toBe(2);
+		expect(undone.folder.canUndoMove).toBe(false);
 		expect(undone.folder.decisions.ids.toSorted()).toEqual(['dsc_0001', 'dsc_0002']);
 		expect((await readdir(photos)).toSorted()).toEqual([
 			'DSC_0001.JPG',
@@ -249,6 +251,21 @@ describe('Shoot.move', () => {
 		]);
 		// The window has every change from the results; none comes twice.
 		expect(changes).toEqual([]);
+	});
+
+	it('should answer a move that moved photos without reading every journal again', async () => {
+		// Arrange: at 45,000 photos, reading the journals back stalled main as the move ended.
+		await shoot.open(photos);
+		await shoot.decide(photos, 'dsc_0001', { decision: 'super', at: 1, ms: 1 });
+		await shoot.previewMove(photos);
+		const load = vi.spyOn(Journal, 'load');
+
+		// Act
+		const moved = await shoot.move(photos);
+
+		// Assert
+		expect(moved.folder.canUndoMove).toBe(true);
+		expect(load).not.toHaveBeenCalled();
 	});
 
 	it('should use a folder name someone chose', async () => {

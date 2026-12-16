@@ -251,10 +251,11 @@ export class Shoot {
 		return this.folder;
 	}
 
-	async #snapshot(folder: Folder, complete = true): Promise<FolderView> {
+	/** The folder as the window shows it. `canUndoMove` is read from the journals unless given. */
+	async #snapshot(folder: Folder, complete = true, canUndoMove?: boolean): Promise<FolderView> {
 		// The store's decisions as they are now; they keep changing as decisions come in.
 		const view = await this.deps.store.view(folder.path);
-		const canUndoMove = (await lastMove(this.deps.journals, folder.path)) !== undefined;
+		canUndoMove ??= (await lastMove(this.deps.journals, folder.path)) !== undefined;
 		// Photos are read last, with no wait after, so a change applied after this is passed on.
 		return { path: folder.path, items: folder.items, ...view, canUndoMove, complete };
 	}
@@ -433,7 +434,11 @@ export class Shoot {
 					ms: Math.round(performance.now() - begin)
 				}
 			});
-			const folder = await this.#snapshot(this.current(path));
+			// A move that moved photos is the one to undo. Reading every journal again to find that out
+			// parsed a 45,000-photo move's plan and log on main, and the garbage it left stalled main for
+			// up to 46 ms as the move ended.
+			const moved = action === 'move' && outcome.moved.length > 0;
+			const folder = await this.#snapshot(this.current(path), true, moved || undefined);
 			// From here on, changes go to the window: the result holds every one before.
 			this.#moving = false;
 			return { moved: outcome.moved.length, skipped, folder };

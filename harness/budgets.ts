@@ -1,12 +1,11 @@
 // What `pnpm harness perf` holds swipe to, the same for paired, JPEG-only and RAW-only cards.
-// A budget starts as a report and is enforced by the change that meets it, on the layouts it meets.
-import type { CardLayout } from '../test/fixtures/generate.ts';
+// A budget starts as a report and is enforced by the change that meets it.
 
 export interface Budget {
 	/** The highest passing value. */
 	limit: number;
-	/** Whether going over fails the run, or is only reported; a list enforces it on those layouts. */
-	enforce: boolean | readonly CardLayout[];
+	/** Whether going over fails the run, or is only reported. */
+	enforce: boolean;
 	what: string;
 }
 
@@ -146,11 +145,8 @@ export const budgets = {
 		what: 'move of every decision on one volume, after its export, per photo (2 min for 45,000)'
 	},
 	moveMainLagMs: {
-		// Paired still reaches about 20 ms at 50,000, in the snapshot after the move, where 45,000
-		// decisions come out of the store's object in one task. Enforced on paired too once the store
-		// keeps decisions in a Map, in the follow-up to this change.
 		limit: 16,
-		enforce: ['jpeg', 'raw'],
+		enforce: true,
 		what: 'main event-loop delay from confirming a move to its result, max'
 	}
 } satisfies Record<string, Budget>;
@@ -188,10 +184,7 @@ export function checkBudgets(byLayout: Record<string, Measured>): BudgetRow[] {
 			.filter(([, value]) => value !== undefined && value > budget.limit)
 			.map(([layout]) => layout);
 		const { enforce } = budget;
-		const failing = over.filter(
-			(layout) => enforce === true || (enforce !== false && enforce.some((on) => on === layout))
-		);
-		return { metric, values, limit: budget.limit, enforce, over, failing };
+		return { metric, values, limit: budget.limit, enforce, over, failing: enforce ? over : [] };
 	});
 }
 
