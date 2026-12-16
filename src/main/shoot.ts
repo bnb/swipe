@@ -72,6 +72,19 @@ const statsAtOnce = 64;
 /** Moved photos whose files go to the index process in one check. */
 const checkPhotos = 1000;
 
+/**
+ * Photos one rebuild of a folder's list takes in at most, as many as a part the index process sends,
+ * so the bookkeeping after it stays as short as one part's.
+ */
+const foldPhotos = 2000;
+
+/** A change the index process sent, and when it first heard of it. */
+interface Heard {
+	folder: Folder;
+	changes: ItemChanges;
+	heardAt?: number;
+}
+
 /** Decisions whose metadata is turned to JSON between pauses: 2,000 took main 17 to 21 ms. */
 const metaSlice = 1000;
 
@@ -98,7 +111,7 @@ export class Shoot {
 	/** Settles once every change heard of so far is in the open folder's list. */
 	#applying: Promise<void> = Promise.resolve();
 	/** Changes the index process saw that no rebuild of a folder's list has taken in yet, oldest first. */
-	#heard: { folder: Folder; changes: ItemChanges; heardAt?: number }[] = [];
+	#heard: Heard[] = [];
 	#notices: Notice[] = [];
 	/** Lets the rest of a listing held for the window's first photo go on. */
 	#release = () => {};
@@ -470,9 +483,9 @@ export class Shoot {
 
 	/**
 	 * Takes in what the index process saw change in a folder it listed. Each rebuild of the list takes
-	 * in every change heard since the one before, folded into one: a move of 45,000 photos is heard
-	 * as dozens of changes, and rebuilding the list of 50,000 for each one allocated gigabytes on
-	 * main. A move's own changes go out with its result instead.
+	 * in the changes heard since the one before, folded into one, up to `foldPhotos` photos: a move of
+	 * 45,000 photos is heard as dozens of changes, and rebuilding the list of 50,000 for each one
+	 * allocated gigabytes on main. A move's own changes go out with its result instead.
 	 */
 	#changed(folder: Folder, changes: ItemChanges, heardAt?: number): void {
 		if (this.#heard.push({ folder, changes, heardAt }) > 1) return;
@@ -480,10 +493,19 @@ export class Shoot {
 	}
 
 	async #apply(): Promise<void> {
-		const heard = this.#heard.splice(0);
-		for (const folder of new Set(heard.map((each) => each.folder))) {
+		for (let next = this.#heard[0]; next; next = this.#heard[0]) {
+			const { folder } = next;
 			const root = folder.path;
-			const its = heard.filter((each) => each.folder === folder);
+			const its: Heard[] = [];
+			let taken = 0;
+			for (let each = this.#heard[0]; each?.folder === folder; each = this.#heard[0]) {
+				const { added, removed, changed } = each.changes;
+				const size = added.length + removed.length + changed.length;
+				if (its.length > 0 && taken + size > foldPhotos) break;
+				taken += size;
+				its.push(each);
+				this.#heard.shift();
+			}
 			await folder.applyChanges(
 				foldChanges(
 					its.map(({ changes }) => changes),
