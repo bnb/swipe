@@ -1,0 +1,10 @@
+# typos (crate-ci/typos) config. American spellings only; lockfiles are skipped by typos' own `lock` type.
+
+[default]
+locale = "en-us"
+
+[default.extend-words]
+# Sony's thumbnail sidecar (.THM)
+thm = "thm"
+# axe-core, the accessibility checker
+axe = "axe"

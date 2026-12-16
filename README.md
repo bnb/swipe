@@ -40,7 +40,7 @@ moving is built to never lose a file:
 
 ```sh
 pnpm dev              # run the app with hot reload
-pnpm check            # format, lint, types, unit tests with coverage
+pnpm check            # spelling, format, lint, types, unit tests with coverage
 pnpm make             # package a distributable into out/make
 pnpm harness          # run every harness scenario against a production build
 pnpm harness drive    # steer the app from stdin (see below)
@@ -49,7 +49,7 @@ pnpm test:e2e         # the harness scenarios as Playwright tests
 pnpm storybook        # loading, empty, error and other states
 ```
 
-node comes from `.node-version` (use fnm).
+node comes from `.node-version` (use fnm). `pnpm check` spells with [typos](https://github.com/crate-ci/typos) in American English (`brew install typos-cli`).
 
 ## how it's put together
 

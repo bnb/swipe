@@ -32,7 +32,7 @@ const ready = await Promise.all(
 	}))
 );
 
-/** Just what the viewer reads from the culler: the photo at the cursor and its neighbours' slots. */
+/** Just what the viewer reads from the culler: the photo at the cursor and its neighbors' slots. */
 function culler(slot: Slot, variant: 'jpeg' | 'raw' = 'jpeg'): Culler {
 	return {
 		list,

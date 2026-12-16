@@ -54,7 +54,7 @@ export function itemId(path: string): string | undefined {
 const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 /**
  * Natural order, with case breaking ties, so names that differ only in case still sort one way.
- * Code units break the last ties (one name in two Unicode normalisations), so no two names are
+ * Code units break the last ties (one name in two Unicode normalizations), so no two names are
  * ever equal and every merge of sorted lists agrees with one sort.
  */
 export const naturally = (a: string, b: string) =>

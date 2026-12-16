@@ -146,7 +146,7 @@ describe('pairFiles', () => {
 		expect(items.find((item) => item.id === 'a')?.sidecars).toBeUndefined();
 	});
 
-	it('should recognise every RAW extension listed in the brief', () => {
+	it('should recognize every RAW extension listed in the brief', () => {
 		// Arrange
 		const extensions = [
 			'CR2',

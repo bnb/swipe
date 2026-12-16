@@ -35,7 +35,7 @@ export const budgets = {
 		what: '200 decisions at 10/s, long animation frames'
 	},
 	burstFrameDraws: {
-		// A neighbour that finishes decoding within a frame of the key can't be drawn ahead in time.
+		// A neighbor that finishes decoding within a frame of the key can't be drawn ahead in time.
 		limit: 4,
 		enforce: true,
 		what: '200 decisions at 10/s, ready photos drawn in their own frame instead of ahead'
