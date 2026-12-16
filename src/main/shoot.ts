@@ -57,7 +57,7 @@ export interface ShootDeps {
 	/** Where move journals live. */
 	journals: string;
 	/** Lists the open folder one part at a time, then watches it. */
-	index: Pick<Indexer, 'list' | 'check' | 'stop'>;
+	index: Pick<Indexer, 'list' | 'check' | 'stop' | 'resume'>;
 	onItems: (batch: FolderItems) => void;
 	onChanged: (changes: FolderChanges) => void;
 	onMoveProgress: (done: number, total: number) => void;
@@ -155,19 +155,23 @@ export class Shoot {
 			const early: Parameters<IndexWatch['changed']>[] = [];
 			let listed: Folder | undefined;
 			const asked = process.threadCpuUsage();
-			const parts = this.deps.index.list(absolute, {
-				// What starting the watcher cost main, which the perf check holds to a budget.
-				started: () => {
-					const { user, system } = process.threadCpuUsage(asked);
-					const mainMs = (user + system) / 1000;
-					emit({
-						watch: { action: 'start', root: absolute, mainMs: Math.round(mainMs * 10) / 10 }
-					});
+			const parts = this.deps.index.list(
+				absolute,
+				{
+					// What starting the watcher cost main, which the perf check holds to a budget.
+					started: () => {
+						const { user, system } = process.threadCpuUsage(asked);
+						const mainMs = (user + system) / 1000;
+						emit({
+							watch: { action: 'start', root: absolute, mainMs: Math.round(mainMs * 10) / 10 }
+						});
+					},
+					changed: (changes, heardAt) =>
+						listed ? this.#changed(listed, changes, heardAt) : early.push([changes, heardAt]),
+					failed: (error) => emit({ watch: { root: absolute } }, error)
 				},
-				changed: (changes, heardAt) =>
-					listed ? this.#changed(listed, changes, heardAt) : early.push([changes, heardAt]),
-				failed: (error) => emit({ watch: { root: absolute } }, error)
-			});
+				hold
+			);
 			const first = await parts.next();
 			const folder = new Folder(absolute, first.done ? [] : first.value, this.deps);
 			this.folder = folder;
@@ -179,7 +183,12 @@ export class Shoot {
 			const firstMs = performance.now() - begin;
 			const rest = first.done
 				? Promise.resolve()
-				: Promise.resolve(shown).then(() => this.#listRest(folder, parts));
+				: Promise.resolve(shown).then(() => {
+						// The index process holds the rest of the walk until now, so it serves the first photo
+						// instead of pairing a card's worth of files. A folder opened since has its own hold.
+						if (this.folder === folder) this.deps.index.resume();
+						return this.#listRest(folder, parts);
+					});
 			// Saving waits for the whole listing, so it never holds up the first photo.
 			this.#listing = rest.then(() => {
 				listed = folder;

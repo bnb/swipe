@@ -10,10 +10,15 @@ import { walk } from './list.ts';
 import { FolderWatch, type WatchSeams } from './watch.ts';
 
 export type IndexRequest =
-	/** List a folder, then watch it. A newer folder stops the one before. */
-	| { id: number; root: string }
+	/**
+	 * List a folder, then watch it. A newer folder stops the one before. With `hold`, the listing
+	 * waits after its first part until a `resume`.
+	 */
+	| { id: number; root: string; hold?: boolean }
 	/** Look at these paths of the watched folder now; see `FolderWatch.check`. */
 	| { id: number; check: string[] }
+	/** Let the listing `id` go on past its first part: the window has its first photo on screen. */
+	| { id: number; resume: true }
 	| { id: number; stop: true }
 	/** What file requests may read from now on; see `serveFiles`. */
 	| { id: number; serve: Served }
@@ -48,8 +53,17 @@ export function answerer(
 	let latest = 0;
 	let watching: FolderWatch | undefined;
 	let served: Served = {};
+	/**
+	 * Lets the listing under way go on past its first part. Until then it waits, so this process,
+	 * which also serves the first photo's bytes, isn't busy pairing the rest of a big card.
+	 */
+	let goOn: (() => void) | undefined;
 	return async (request, ports = []) => {
 		const { id } = request;
+		if ('resume' in request) {
+			if (id === latest) goOn?.();
+			return;
+		}
 		if ('serve' in request) {
 			served = request.serve;
 			return;
@@ -63,6 +77,7 @@ export function answerer(
 			return post({ id, done: true });
 		}
 		latest = id;
+		goOn?.();
 		watching?.close();
 		watching = undefined;
 		if ('stop' in request) return;
@@ -81,11 +96,16 @@ export function answerer(
 			);
 			watching = watch;
 			post({ id, watching: true });
+			const resumed = new Promise<void>((resolve) => (goOn = resolve));
+			let first = true;
 			for await (const files of walk(request.root)) {
 				if (latest !== id) return;
 				pairer.add(files);
 				const { added } = pairer.changes();
-				if (added.length > 0) post({ id, items: added });
+				if (added.length === 0) continue;
+				post({ id, items: added });
+				if (first && request.hold) await resumed;
+				first = false;
 			}
 			post({ id, done: true });
 			watch.start();
@@ -179,9 +199,10 @@ export class Indexer {
 
 	/**
 	 * A folder's photos, one subfolder's worth at a time; see `walk`. Once it's all listed, what
-	 * changes in it goes to `watch`, until another folder is listed or `stop`.
+	 * changes in it goes to `watch`, until another folder is listed or `stop`. With `hold`, the
+	 * process lists the first part and waits for `resume` to go on.
 	 */
-	async *list(root: string, watch: IndexWatch): AsyncGenerator<Item[]> {
+	async *list(root: string, watch: IndexWatch, hold = false): AsyncGenerator<Item[]> {
 		const id = ++this.#id;
 		const child = (this.#process ??= this.#fork());
 		this.#watch = { id, to: watch };
@@ -189,7 +210,7 @@ export class Indexer {
 		child.postMessage({ id: ++this.#id, serve: this.#served });
 		// Listening starts before asking, and replies queue until they're read.
 		const replies = on(child, 'message', { close: ['exit'] });
-		child.postMessage({ id, root });
+		child.postMessage({ id, root, hold });
 		for await (const [reply] of replies as AsyncIterable<[IndexReply]>) {
 			if (reply.id !== id) continue;
 			if ('done' in reply) return;
@@ -212,6 +233,12 @@ export class Indexer {
 		const replies = on(child, 'message', { close: ['exit'] });
 		child.postMessage({ id, check: paths });
 		for await (const [reply] of replies as AsyncIterable<[IndexReply]>) if (reply.id === id) return;
+	}
+
+	/** Lets the folder being listed go on past its first part; the index process holds it until then. */
+	resume(): void {
+		const listing = this.#watch;
+		if (listing) this.#process?.postMessage({ id: listing.id, resume: true });
 	}
 
 	/** Stops watching, as the app quits: a process that ends after this isn't replaced. */

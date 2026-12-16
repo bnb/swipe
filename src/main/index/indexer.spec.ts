@@ -1,6 +1,7 @@
 import { cp, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { MessagePortMain } from 'electron';
 import { afterAll, afterEach, assert, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ItemChanges } from '../../shared/types.ts';
@@ -39,6 +40,23 @@ describe('Indexer.list', () => {
 
 		// Assert
 		expect(parts).toEqual([['dcim/100msdcf/dsc00001'], ['dcim/101msdcf/dsc00002']]);
+	});
+
+	it('should list a held folder past its first part only once resumed', async () => {
+		// Arrange
+		const indexer = track(new Indexer(() => new LocalIndexProcess()));
+		const parts = indexer.list(card, recorder(), true);
+		const first = await parts.next();
+
+		// Act
+		const second = parts.next();
+		const before = await Promise.race([second.then(() => 'listed'), sleep(200).then(() => 'held')]);
+		indexer.resume();
+
+		// Assert
+		expect(first.value?.map((item) => item.id)).toEqual(['dcim/100msdcf/dsc00001']);
+		expect(before).toBe('held');
+		expect((await second).value?.map((item) => item.id)).toEqual(['dcim/101msdcf/dsc00002']);
 	});
 
 	it('should fail with the code the process gave', async () => {

@@ -662,8 +662,9 @@ function make(wrap: Wrap = (listing) => listing): Shoot {
 		cache: new PreviewCache(join(base, 'previews'), 10_000_000),
 		journals: join(base, 'moves'),
 		index: {
-			list: (root, watch) => wrap(indexer.list(root, watch)),
+			list: (root, watch, hold) => wrap(indexer.list(root, watch, hold)),
 			check: (paths) => indexer.check(paths),
+			resume: () => indexer.resume(),
 			stop: () => indexer.stop()
 		},
 		onItems: (part) => parts.push(part),
