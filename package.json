@@ -21,7 +21,7 @@
     "format": "oxfmt",
     "check:types": "svelte-check --fail-on-warnings --tsconfig ./tsconfig.web.json && svelte-check --fail-on-warnings --tsconfig ./tsconfig.test.json && tsc -p tsconfig.node.json",
     "test": "vitest run --coverage",
-    "check": "oxfmt --check && pnpm lint && pnpm check:types && pnpm test"
+    "check": "typos && oxfmt --check && pnpm lint && pnpm check:types && pnpm test"
   },
   "type": "module",
   "packageManager": "pnpm@12.26.0",

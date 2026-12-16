@@ -15,7 +15,7 @@ export interface PlanEntry {
 
 /**
  * The items worth having ready around the cursor, most urgent first: the cursor itself, then
- * neighbours by distance, with each step behind weighted like several steps ahead because
+ * neighbors by distance, with each step behind weighted like several steps ahead because
  * culling mostly moves forward and only goes back on undo.
  */
 export function prefetchPlan(

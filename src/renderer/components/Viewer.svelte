@@ -41,7 +41,7 @@
 		return () => observer.disconnect();
 	});
 
-	/** Draws `bitmap` centred on one canvas, which marks what it now holds. */
+	/** Draws `bitmap` centered on one canvas, which marks what it now holds. */
 	function draw(layer: number, bitmap: ImageBitmap, key: string): void {
 		const canvas = canvases[layer];
 		const context = canvas?.getContext('2d');
@@ -56,7 +56,7 @@
 	}
 
 	/** The ready pictures a decision or an undo moves to next, most likely first. */
-	function neighbours(): { bitmap: ImageBitmap; key: string }[] {
+	function neighbors(): { bitmap: ImageBitmap; key: string }[] {
 		const { list, cursor, cache } = culler;
 		return [list[cursor + 1], list[cursor - 1]].flatMap((near) => {
 			if (!near) return [];
@@ -68,9 +68,9 @@
 		});
 	}
 
-	/** Draws the neighbours onto canvases off screen, in a frame no decision is waiting on. */
+	/** Draws the neighbors onto canvases off screen, in a frame no decision is waiting on. */
 	function drawAhead(): void {
-		const near = neighbours();
+		const near = neighbors();
 		for (const { layer, picture } of layers.ahead(near.map(({ bitmap }) => bitmap))) {
 			draw(layer, picture, near.find(({ bitmap }) => bitmap === picture)?.key ?? '');
 		}
@@ -97,7 +97,7 @@
 			return;
 		}
 		const { bitmap } = slot;
-		const near = untrack(neighbours).map((neighbour) => neighbour.bitmap);
+		const near = untrack(neighbors).map((neighbor) => neighbor.bitmap);
 		const { layer, draw: fresh } = layers.show(bitmap, near);
 		if (fresh) draw(layer, bitmap, `${id}:${variant}`);
 		for (const [index, canvas] of canvases.entries()) canvas.toggleAttribute('data-shown', index === layer);

@@ -111,7 +111,7 @@ describe('toMeta', () => {
 		expect(toMeta({ LensID: 'AF-S Nikkor 35mm f/1.8G' }).lens).toBe('AF-S Nikkor 35mm f/1.8G');
 	});
 
-	it('should read focal length as millimetres and ignore junk', () => {
+	it('should read focal length as millimeters and ignore junk', () => {
 		// Assert
 		expect(toMeta({ FocalLength: '23.0 mm' }).focalLength).toBe(23);
 		expect(toMeta({ FocalLength: 'unknown' }).focalLength).toBeUndefined();

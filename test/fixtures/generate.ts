@@ -1,6 +1,6 @@
 // Builds photo folders for tests and the harness from a small declarative spec, so no binary
 // fixtures live in the repo. JPEGs carry their file name drawn on them, RAWs carry an embedded
-// preview drawn in a different colour, so a screenshot shows which one is on screen.
+// preview drawn in a different color, so a screenshot shows which one is on screen.
 import { chmod, mkdir, readdir, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { ExifTool, type WriteTags } from 'exiftool-vendored';
@@ -35,7 +35,7 @@ export interface FixtureFile {
 	target?: string;
 	width?: number;
 	height?: number;
-	/** CSS colour behind the label. */
+	/** CSS color behind the label. */
 	color?: string;
 	exif?: FixtureExif;
 	/** RAWs only: whether an embedded JPEG preview is present. Defaults to true. */
