@@ -13,7 +13,8 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, vi } from 'vitest';
-import { PreviewCache } from './cache.ts';
+import { createFsFromVolume, Volume } from 'memfs';
+import { PreviewCache, type CacheFiles } from './cache.ts';
 
 let dir: string;
 let opened: PreviewCache[];
@@ -251,29 +252,32 @@ describe('PreviewCache.ensure', () => {
 		expect(await readFile(path, 'utf8')).toBe('jpeg');
 	});
 
-	// Each run makes and lists files, and waits behind every full sync other spec files make, so a
-	// modest number of runs keeps it well inside the timeout on a busy disk.
-	it.prop([fc.array(step(), { minLength: 1 }), fc.integer({ min: 1, max: 40 })], { numRuns: 25 })(
+	// Files in memory: on a real disk, how long the runs take depends on everything else using it.
+	it.prop([fc.array(step(), { minLength: 1 }), fc.integer({ min: 1, max: 40 })])(
 		'should always hold what a least recently used model of the same steps holds',
 		async (steps, maxBytes) => {
-			// Arrange: the hook's folder for this run, taken now in case a later run's hook replaces it.
-			const root = dir;
+			// Arrange
+			const root = '/cache';
+			const { promises: files } = createFsFromVolume(new Volume());
+			const memory = files as unknown as CacheFiles;
 			const model = new Map<string, number>();
-			let cache = new PreviewCache(root, maxBytes);
+			let cache = new PreviewCache(root, maxBytes, memory);
 
 			try {
 				for (const action of steps) {
 					// Act
 					if (action.kind === 'restart') {
 						await cache.flush();
-						cache = new PreviewCache(root, maxBytes);
+						cache = new PreviewCache(root, maxBytes, memory);
 						continue;
 					}
-					await cache.ensure(action.key, (temp) => writeFile(temp, 'x'.repeat(action.bytes)));
+					await cache.ensure(action.key, (temp) =>
+						memory.writeFile(temp, 'x'.repeat(action.bytes))
+					);
 					useInModel(model, maxBytes, action.key, action.bytes);
 
 					// Assert
-					expect(await previews(root)).toEqual(
+					expect(await previews(root, memory)).toEqual(
 						[...model.keys()].map((key) => `${key}.jpg`).toSorted()
 					);
 				}
@@ -293,8 +297,11 @@ function open(maxBytes: number): PreviewCache {
 }
 
 /** The preview files in a cache folder, sorted, without its index or temp folder. */
-async function previews(root: string): Promise<string[]> {
-	return (await readdir(root)).filter((file) => file.endsWith('.jpg')).toSorted();
+async function previews(
+	root: string,
+	files: Pick<CacheFiles, 'readdir'> = { readdir }
+): Promise<string[]> {
+	return (await files.readdir(root)).filter((file) => file.endsWith('.jpg')).toSorted();
 }
 
 type Step = { kind: 'ensure'; key: string; bytes: number } | { kind: 'restart' };
